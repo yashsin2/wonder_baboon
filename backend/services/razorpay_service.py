@@ -6,7 +6,7 @@ import logging
 import math
 from typing import Any, Dict, Optional, Tuple
 
-from config import RAZORPAY_ADVANCE_PERCENT, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET
+from config import GST_PERCENT, GSTIN, RAZORPAY_ADVANCE_PERCENT, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,19 @@ def compute_advance_inr(package_total_inr: int, percent: Optional[int] = None) -
   advance = int(math.ceil(total * pct / 100))
   advance = max(1, min(advance, total))
   return advance, total - advance
+
+
+def compute_gst_inr(base_price_inr: int) -> int:
+  """5% GST on the base (pre-tax) trip price, rounded up to the rupee."""
+  base = max(0, int(base_price_inr))
+  return int(math.ceil(base * GST_PERCENT / 100))
+
+
+def compute_grand_total_inr(base_price_inr: int) -> Tuple[int, int]:
+  """Return (gst_inr, grand_total_inr) — base price with 5% GST added on top."""
+  base = max(0, int(base_price_inr))
+  gst = compute_gst_inr(base)
+  return gst, base + gst
 
 
 def _get_client():

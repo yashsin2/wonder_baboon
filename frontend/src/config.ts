@@ -80,6 +80,8 @@ export interface Trip {
   itineraryHtml?: string;
   /** Backpackers / Motorcycle Diaries / etc. — see trip-styles.ts */
   tripStyle?: TripStyleSlug;
+  /** Admin-set: blocks new bookings/travelers when true */
+  tripFull?: boolean;
 }
 
 export interface Booking {

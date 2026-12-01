@@ -283,7 +283,10 @@ class AdminConfirmPaymentFields(BaseModel):
     default=None,
     ge=1,
     le=99_999_999,
-    description="Required for planned packages; ignored for catalogue trips when price is resolved.",
+    description=(
+      "Base (pre-GST) package price. Required for planned packages; ignored for catalogue "
+      "trips when price is resolved. 5% GST is added on top automatically."
+    ),
   )
 
   @field_validator("advance_payment_inr", "trip_total_inr", mode="before")
@@ -408,6 +411,7 @@ class AdminTripCreateRequest(BaseModel):
   end_date: str
   image_name: str = Field(min_length=3, max_length=120)
   published: bool = True
+  trip_full: bool = False
   trip_style: TripStyleSlug = "backpackers"
 
   @field_validator("title", "location", "duration_label", "image_name")
@@ -441,6 +445,7 @@ class AdminTripUpdateRequest(BaseModel):
   end_date: Optional[str] = None
   image_name: Optional[str] = Field(default=None, min_length=3, max_length=120)
   published: Optional[bool] = None
+  trip_full: Optional[bool] = None
   trip_style: Optional[TripStyleSlug] = None
 
   @field_validator("title", "location", "duration_label", "image_name")

@@ -116,6 +116,12 @@ except ValueError:
   RAZORPAY_ADVANCE_REFUND_DAYS = 12
 
 try:
+  GST_PERCENT = int(os.getenv("GST_PERCENT", "5"))
+except ValueError:
+  GST_PERCENT = 5
+GSTIN = (os.getenv("GSTIN") or "09AAECW6513D1ZE").strip()
+
+try:
   TRIP_COMPLETION_CHECK_INTERVAL_SECONDS = int(
     os.getenv("TRIP_COMPLETION_CHECK_INTERVAL_SECONDS", "3600")
   )

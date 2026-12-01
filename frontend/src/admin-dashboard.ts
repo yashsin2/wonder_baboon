@@ -95,6 +95,11 @@ function parseRupeeField(raw: string): number | undefined {
   return n;
 }
 
+const GST_PERCENT = 5;
+function gstInr(basePriceInr: number): number {
+  return Math.ceil(Math.max(0, basePriceInr) * GST_PERCENT / 100);
+}
+
 function syncBookingConfirmPanel(panel: HTMLElement): void {
   const btn = panel.querySelector("[data-confirm-booking]");
   const advanceEl = panel.querySelector<HTMLInputElement>("[data-advance-inr]");
@@ -108,7 +113,8 @@ function syncBookingConfirmPanel(panel: HTMLElement): void {
   let packageTotal = hasCatalogTotal && catalogTotal !== undefined ? catalogTotal : undefined;
   if (!hasCatalogTotal || catalogTotal === undefined) {
     const tripEl = panel.querySelector<HTMLInputElement>("[data-trip-total]");
-    packageTotal = tripEl ? parseRupeeField(tripEl.value) : undefined;
+    const basePrice = tripEl ? parseRupeeField(tripEl.value) : undefined;
+    packageTotal = basePrice !== undefined ? basePrice + gstInr(basePrice) : undefined;
   }
 
   const advance = parseRupeeField(advanceEl.value);
@@ -117,7 +123,9 @@ function syncBookingConfirmPanel(panel: HTMLElement): void {
     if (packageTotal !== undefined && advance !== undefined) {
       const bal = packageTotal - advance;
       preview.textContent =
-        bal >= 0 ? `Balance due: ₹${bal.toLocaleString("en-IN")}` : "Advance exceeds package total";
+        bal >= 0
+          ? `Total (incl. ${GST_PERCENT}% GST): ₹${packageTotal.toLocaleString("en-IN")} · Balance due: ₹${bal.toLocaleString("en-IN")}`
+          : "Advance exceeds package total";
     } else {
       preview.textContent = "Balance due: —";
     }
@@ -159,7 +167,7 @@ function bookingTravelersSummary(booking: Record<string, unknown>): string {
 }
 
 let lastTripManageSearch = "";
-let lastTripManageRows: Array<Trip & { published?: boolean; tripStyle?: TripStyleSlug }> = [];
+let lastTripManageRows: Array<Trip & { published?: boolean; tripFull?: boolean; tripStyle?: TripStyleSlug }> = [];
 
 function tripStyleLabel(raw?: string): string {
   return TRIP_STYLES[normalizeTripStyle(raw)].shortLabel;
@@ -307,7 +315,7 @@ async function patchTrip(tripId: string, body: Record<string, unknown>): Promise
   if (!response.ok) throw new Error(await parseError(response));
 }
 
-function renderTripManageList(trips: Array<Trip & { published?: boolean; tripStyle?: TripStyleSlug }>): void {
+function renderTripManageList(trips: Array<Trip & { published?: boolean; tripFull?: boolean; tripStyle?: TripStyleSlug }>): void {
   const el = document.getElementById("tripManageList");
   if (!el) return;
   if (!trips.length) {
@@ -319,6 +327,7 @@ function renderTripManageList(trips: Array<Trip & { published?: boolean; tripSty
       const id = escapeHtml(String(trip._id));
       const hasItin = Boolean((trip.itineraryHtml || "").trim().length);
       const pub = trip.published !== false;
+      const full = trip.tripFull === true;
       const styleLabel = tripStyleLabel(trip.tripStyle);
       return `
     <div class="trip-manage-row" data-trip-row="${id}">
@@ -329,9 +338,11 @@ function renderTripManageList(trips: Array<Trip & { published?: boolean; tripSty
           <span class="badge-itin badge-style">${escapeHtml(styleLabel)}</span>
           <span class="badge-itin ${hasItin ? "badge-itin--yes" : "badge-itin--no"}">${hasItin ? "PDF itinerary" : "No itinerary"}</span>
           <span class="badge-itin ${pub ? "badge-pub--yes" : "badge-pub--no"}">${pub ? "Published" : "Hidden"}</span>
+          ${full ? '<span class="badge-itin badge-full--yes">Trip Full</span>' : ""}
         </span>
       </div>
       <div class="trip-manage-actions">
+        <button type="button" class="btn-second" data-toggle-full="${id}">${full ? "Mark not full" : "Mark full"}</button>
         <button type="button" class="btn-second" data-edit-trip="${id}">Edit</button>
         <label class="btn-second btn-file-label">
           PDF
@@ -360,7 +371,7 @@ async function loadTripManageList(search = ""): Promise<void> {
   }
 }
 
-function openEditTripModal(trip: Trip & { published?: boolean; tripStyle?: TripStyleSlug }): void {
+function openEditTripModal(trip: Trip & { published?: boolean; tripFull?: boolean; tripStyle?: TripStyleSlug }): void {
   document.getElementById("tripEditModal")?.remove();
   const id = String(trip._id);
   const imageFile = imageBasenameFromTripUrl(trip.imageUrl);
@@ -381,6 +392,7 @@ function openEditTripModal(trip: Trip & { published?: boolean; tripStyle?: TripS
         <label>Trip style<select name="trip_style" required>${tripStyleSelectOptions(trip.tripStyle)}</select></label>
         <label>Image file in assets/<input name="image_name" required value="${escapeHtml(imageFile)}" /></label>
         <label class="checkbox-row"><input name="published" type="checkbox" ${trip.published !== false ? "checked" : ""} /> Published (show on website)</label>
+        <label class="checkbox-row"><input name="trip_full" type="checkbox" ${trip.tripFull === true ? "checked" : ""} /> Trip full (stop new travelers booking this trip)</label>
         <div class="admin-modal-actions">
           <button type="button" class="btn-cancel" id="tripEditCancel">Cancel</button>
           <button type="submit" class="form-submit" id="tripEditSave">Save</button>
@@ -416,6 +428,7 @@ function openEditTripModal(trip: Trip & { published?: boolean; tripStyle?: TripS
       end_date: String(fd.get("end_date") || ""),
       image_name: String(fd.get("image_name") || "").trim(),
       published: fd.get("published") === "on",
+      trip_full: fd.get("trip_full") === "on",
       trip_style: String(fd.get("trip_style") || "backpackers"),
     };
     const saveBtn = wrap.querySelector("#tripEditSave") as HTMLButtonElement;
@@ -702,10 +715,11 @@ function renderBookingList(bookings: Array<Record<string, unknown>>): void {
           ? `
             <p class="booking-pkg-fixed">Catalogue total (${escapeHtml(
               String(booking.numberOfPeople ?? 1)
-            )} × per-person)</p>
+            )} × per-person, incl. ${GST_PERCENT}% GST)</p>
             <p class="booking-pkg-amount"><strong>₹${catalogNum.toLocaleString("en-IN")}</strong></p>`
           : `
-            <label class="booking-pay-field-label">Quoted package total (₹)<input type="number" inputmode="numeric" min="1" step="1" class="booking-pay-field" placeholder="Enter total due" data-trip-total /></label>`;
+            <label class="booking-pay-field-label">Quoted package total, before GST (₹)<input type="number" inputmode="numeric" min="1" step="1" class="booking-pay-field" placeholder="Enter total due" data-trip-total /></label>
+            <p class="form-hint" style="margin:-6px 0 4px;">${GST_PERCENT}% GST is added automatically on top.</p>`;
 
         confirmBlock = `
           <div
@@ -1011,6 +1025,21 @@ document.getElementById("tripManageList")?.addEventListener("click", async (e) =
     if (editId) {
       const trip = lastTripManageRows.find((x) => String(x._id) === editId);
       if (trip) openEditTripModal(trip);
+    }
+    return;
+  }
+  const fullBtn = target.closest("[data-toggle-full]");
+  if (fullBtn) {
+    const fullId = fullBtn.getAttribute("data-toggle-full");
+    if (fullId) {
+      const trip = lastTripManageRows.find((x) => String(x._id) === fullId);
+      const nextFull = !(trip?.tripFull === true);
+      try {
+        await patchTrip(fullId, { trip_full: nextFull });
+        await loadTripManageList(lastTripManageSearch);
+      } catch (err) {
+        adminAlert(err instanceof Error ? err.message : "Could not update trip");
+      }
     }
     return;
   }

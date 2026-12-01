@@ -1,10 +1,10 @@
-import { SITE_ORIGIN, setJsonLd, tripsToJsonLd } from "./seo.js?v=20261125171901";
-import { API_BASE_URL, attachSmoothScroll, createWbModal, getSession, isUpcomingTravelDate, logger, normalizeImageUrl, parseError, parseTravelDate, showMessagePopup, updateHeaderAuth, } from "./config.js?v=20261125171901";
-import { getItineraryHtmlForTrip, tripHasItineraryForTrip } from "./trip-itineraries.js?v=20261125171901";
-import { bookingDateFieldHtml, bookingModalActionsHtml, collectExtraTravelers, extraTravelerBlocksHtml, wireExtraTravelerMobiles, guestBookingFieldsHtml, setupBookingPaymentUi, submitBookingAndPay, validateGuestBookingFields, wireBookingMobileField, } from "./booking-form.js?v=20261125171901";
-import { mountHomePreviousTravels } from "./home-previous-travels.js?v=20261125171901";
-import { fetchRazorpayConfig } from "./razorpay-checkout.js?v=20261125171901";
-import { TRIP_STYLE_ORDER, TRIP_STYLES } from "./trip-styles.js?v=20261125171901";
+import { SITE_ORIGIN, setJsonLd, tripsToJsonLd } from "./seo.js";
+import { API_BASE_URL, attachSmoothScroll, createWbModal, getSession, isUpcomingTravelDate, logger, normalizeImageUrl, parseError, parseTravelDate, showMessagePopup, updateHeaderAuth, } from "./config.js";
+import { getItineraryHtmlForTrip, tripHasItineraryForTrip } from "./trip-itineraries.js";
+import { bookingDateFieldHtml, bookingModalActionsHtml, collectExtraTravelers, extraTravelerBlocksHtml, wireExtraTravelerMobiles, guestBookingFieldsHtml, setupBookingPaymentUi, submitBookingAndPay, validateGuestBookingFields, wireBookingMobileField, } from "./booking-form.js";
+import { mountHomePreviousTravels } from "./home-previous-travels.js";
+import { fetchRazorpayConfig } from "./razorpay-checkout.js";
+import { TRIP_STYLE_ORDER, TRIP_STYLES } from "./trip-styles.js";
 let tripsSwiper = null;
 const mobileMenuBtn = document.querySelector(".mobile-menu-btn");
 const navLinks = document.querySelector(".nav-links");
@@ -593,6 +593,7 @@ function renderTripCard(trip) {
           ${urgency
         ? `<span class="trip-urgency trip-urgency--${urgency.variant}" title="${escapeHtml(urgency.label)}">${escapeHtml(urgency.label)}</span>`
         : ""}
+          ${trip.tripFull ? `<span class="trip-full-badge">Trip Full</span>` : ""}
         </div>
         <div class="trip-card-body">
           <h3 class="trip-title">${safeTitle}</h3>
@@ -607,7 +608,9 @@ function renderTripCard(trip) {
               ${tripHasItineraryForTrip(trip)
         ? `<button type="button" class="btn-itinerary" data-itinerary-trip-id="${escapeHtml(trip._id)}">📋 Itinerary</button>`
         : ""}
-              <a href="#" class="btn-book-now" data-book>${escapeHtml(ctaLabel)}</a>
+              ${trip.tripFull
+        ? `<span class="btn-book-now btn-book-now--full" aria-disabled="true">Trip Full</span>`
+        : `<a href="#" class="btn-book-now" data-book>${escapeHtml(ctaLabel)}</a>`}
               <a href="${waUrl}" class="btn-book-whatsapp" target="_blank" rel="noopener noreferrer" aria-label="Book ${safeTitle} on WhatsApp">
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                   <path fill="currentColor" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.435 9.884-9.884 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>

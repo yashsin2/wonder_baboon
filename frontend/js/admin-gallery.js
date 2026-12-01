@@ -1,6 +1,6 @@
-import { API_BASE_URL, handleExpiredSession, parseError } from "./config.js?v=20261125171901";
-import { inclusiveDays, prettyRange, wireDateRange } from "./date-range.js?v=20261125171901";
-import { districtFromTarget, districtName, eventToMapXY, getStateMapMeta, loadStateMapManifest, markDistricts, mountStateMap, projectLatLng, unprojectXY, } from "./state-maps.js?v=20261125171901";
+import { API_BASE_URL, handleExpiredSession, parseError } from "./config.js";
+import { inclusiveDays, prettyRange, wireDateRange } from "./date-range.js";
+import { districtFromTarget, districtName, eventToMapXY, getStateMapMeta, loadStateMapManifest, markDistricts, mountStateMap, projectLatLng, unprojectXY, } from "./state-maps.js";
 let states = [];
 let mode = "browse";
 let activeStateId = "";

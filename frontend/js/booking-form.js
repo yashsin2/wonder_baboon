@@ -1,5 +1,5 @@
-import { API_BASE_URL, getSession, handleExpiredSession, logger, parseError, showMessagePopup, showSuccessModal } from "./config.js?v=20261125171901";
-import { bookingAdvanceNoticeText, completeBookingWithOptionalRazorpay, fetchRazorpayConfig, handlePaymentFlowError, } from "./razorpay-checkout.js?v=20261125171901";
+import { API_BASE_URL, getSession, handleExpiredSession, logger, parseError, showMessagePopup, showSuccessModal } from "./config.js";
+import { bookingAdvanceNoticeText, completeBookingWithOptionalRazorpay, fetchRazorpayConfig, handlePaymentFlowError, } from "./razorpay-checkout.js";
 export function guestBookingFieldsHtml() {
     return `
       <label for="bk_name">Full name *</label>
@@ -187,7 +187,7 @@ export function setupBookingPaymentUi(modal, onPay) {
         if (cfg.enabled) {
             if (note) {
                 note.hidden = false;
-                note.textContent = bookingAdvanceNoticeText(cfg.advance_percent, cfg.advance_refund_days ?? 12);
+                note.textContent = bookingAdvanceNoticeText(cfg.advance_percent, cfg.advance_refund_days ?? 12, cfg.gst_percent ?? 5);
             }
             if (payAdvance) {
                 payAdvance.disabled = false;

@@ -23,10 +23,16 @@ export interface RazorpayConfig {
   advance_percent: number;
   advance_refund_days?: number;
   requires_payment_to_confirm?: boolean;
+  gst_percent?: number;
+  gstin?: string;
 }
 
 export interface RazorpayPayResult {
   payment: string;
+  base_price_inr?: number;
+  gst_inr?: number;
+  gst_percent?: number;
+  gstin?: string;
   package_total_inr: number;
   advance_payment_inr: number;
   balance_due_inr: number;
@@ -51,8 +57,8 @@ export function advanceRefundPolicyText(refundDays = 12): string {
   return `Advance is refundable only if you cancel at least ${days} day${days === 1 ? "" : "s"} before the trip start date.`;
 }
 
-export function bookingAdvanceNoticeText(advancePercent: number, refundDays = 12): string {
-  return `Pay ${advancePercent}% advance online to confirm your seat. ${advanceRefundPolicyText(refundDays)}`;
+export function bookingAdvanceNoticeText(advancePercent: number, refundDays = 12, gstPercent = 5): string {
+  return `Pay ${advancePercent}% advance online to confirm your seat (+${gstPercent}% GST). ${advanceRefundPolicyText(refundDays)}`;
 }
 
 function escapeHtml(text: string): string {
@@ -188,6 +194,8 @@ export async function fetchRazorpayConfig(): Promise<RazorpayConfig> {
     advance_percent: Number(data.advance_percent) || 30,
     advance_refund_days: Number(data.advance_refund_days) || 12,
     requires_payment_to_confirm: !!data.requires_payment_to_confirm,
+    gst_percent: Number(data.gst_percent) || 5,
+    gstin: data.gstin || "",
   };
 }
 
@@ -487,17 +495,19 @@ export async function completeBookingWithOptionalRazorpay(
   const paid = Number(result.advance_payment_inr ?? 0);
   const balance = Number(result.balance_due_inr ?? 0);
   const total = Number(result.package_total_inr ?? 0);
+  const gst = Number(result.gst_inr ?? 0);
+  const gstNote = gst > 0 ? ` (incl. ₹${gst.toLocaleString("en-IN")} GST, GSTIN ${result.gstin || ""})` : "";
   document.getElementById("wbPayAlertModal")?.remove();
 
   if (paymentKind === "full" || result.payment === "paid") {
     return {
       paidAdvance: true,
-      message: `Your seat is confirmed. Full payment of ₹${(total || paid).toLocaleString("en-IN")} received for ${tripTitle}.`,
+      message: `Your seat is confirmed. Full payment of ₹${(total || paid).toLocaleString("en-IN")}${gstNote} received for ${tripTitle}.`,
     };
   }
 
   return {
     paidAdvance: true,
-    message: `Your seat is confirmed. Advance of ₹${paid.toLocaleString("en-IN")} received for ${tripTitle}. Balance due: ₹${balance.toLocaleString("en-IN")} before the trip. ${advanceRefundPolicyText(refundDays)}`,
+    message: `Your seat is confirmed. Advance of ₹${paid.toLocaleString("en-IN")}${gstNote} received for ${tripTitle}. Balance due: ₹${balance.toLocaleString("en-IN")} before the trip. ${advanceRefundPolicyText(refundDays)}`,
   };
 }

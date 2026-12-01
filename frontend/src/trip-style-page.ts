@@ -207,6 +207,7 @@ function renderTripCard(trip: Trip): string {
         <img src="${normalizeImageUrl(trip.imageUrl)}" alt="${escapeHtml(trip.title)}" loading="lazy">
         <span class="trip-tag">${escapeHtml(styleConfig.shortLabel)}</span>
         <span class="trip-date-badge">${formatTripDateRange(trip.startDate, trip.endDate)}</span>
+        ${trip.tripFull ? `<span class="trip-full-badge">Trip Full</span>` : ""}
       </div>
       <div class="trip-card-body">
         <h3 class="trip-title">${escapeHtml(trip.title)}</h3>
@@ -223,7 +224,11 @@ function renderTripCard(trip: Trip): string {
                 ? `<button type="button" class="btn-itinerary" data-itinerary-trip-id="${escapeHtml(trip._id)}">📋 Itinerary</button>`
                 : ""
             }
-            <a href="#" class="btn-book-now" data-book>📞 Book Now</a>
+            ${
+              trip.tripFull
+                ? `<span class="btn-book-now btn-book-now--full" aria-disabled="true">Trip Full</span>`
+                : `<a href="#" class="btn-book-now" data-book>📞 Book Now</a>`
+            }
           </div>
         </div>
       </div>

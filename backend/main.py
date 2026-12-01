@@ -29,6 +29,8 @@ from auth_utils import (
 from config import (
   CORS_ORIGINS,
   FRONTEND_PUBLIC_ORIGIN,
+  GST_PERCENT,
+  GSTIN,
   HOST,
   IS_PRODUCTION,
   JWT_SECRET,
@@ -88,6 +90,7 @@ from services.razorpay_service import (
   RazorpayOrderError,
   advance_percent,
   compute_advance_inr,
+  compute_grand_total_inr,
   create_order as razorpay_create_order,
   razorpay_enabled,
   reset_client as razorpay_reset_client,
@@ -154,14 +157,27 @@ def _inr_label(amount: int) -> str:
   return f"₹{n:,}"
 
 
-def _payment_amounts_for_kind(package_total: int, payment_kind: str) -> tuple[int, int, int]:
-  """Return (pay_now_inr, balance_inr, amount_paise) for advance or full payment."""
-  total = max(1, int(package_total))
+def _payment_breakdown_for_kind(base_price_inr: int, payment_kind: str) -> Dict[str, int]:
+  """GST-inclusive breakdown for advance or full payment.
+
+  5% GST is added on top of the base trip price, then split pro-rata between the advance
+  and balance so each payment carries its proportional share of the tax.
+  """
+  base = max(1, int(base_price_inr))
+  gst_inr, grand_total_inr = compute_grand_total_inr(base)
   kind = (payment_kind or "advance").strip()
   if kind == "full":
-    return total, 0, max(MIN_AMOUNT_PAISE, total * 100)
-  advance_inr, balance_inr = compute_advance_inr(total)
-  return advance_inr, balance_inr, max(MIN_AMOUNT_PAISE, advance_inr * 100)
+    pay_now_inr, balance_inr = grand_total_inr, 0
+  else:
+    pay_now_inr, balance_inr = compute_advance_inr(grand_total_inr)
+  return {
+    "base_price_inr": base,
+    "gst_inr": gst_inr,
+    "package_total_inr": grand_total_inr,
+    "pay_now_inr": pay_now_inr,
+    "balance_inr": balance_inr,
+    "amount_paise": max(MIN_AMOUNT_PAISE, pay_now_inr * 100),
+  }
 
 
 def _run_email_background(fn, *args, **kwargs) -> None:
@@ -188,13 +204,14 @@ def _admin_confirm_booking_payment(
       detail="Advance already recorded. Use “Mark full payment received” when the balance is paid.",
     )
 
-  package_total = mongo_service.package_total_inr_for_booking(booking, trip_total_override)
-  if package_total is None:
+  base_price = mongo_service.package_total_inr_for_booking(booking, trip_total_override)
+  if base_price is None:
     raise HTTPException(
       status_code=400,
       detail="Enter the full package total (₹) before confirming planned trips—or when "
       "this catalogue booking no longer has a published price.",
     )
+  gst_inr, package_total = compute_grand_total_inr(base_price)
   advance = int(advance_payment_inr)
   if advance < 1:
     raise HTTPException(status_code=400, detail="Enter the advance amount received (minimum ₹1).")
@@ -202,11 +219,14 @@ def _admin_confirm_booking_payment(
     raise HTTPException(
       status_code=400,
       detail=(
-        f"Advance ({_inr_label(advance)}) cannot exceed the package total ({_inr_label(package_total)})."
+        f"Advance ({_inr_label(advance)}) cannot exceed the GST-inclusive package total "
+        f"({_inr_label(package_total)}, incl. {GST_PERCENT}% GST of {_inr_label(gst_inr)})."
       ),
     )
   balance = package_total - advance
-  ok = mongo_service.confirm_booking_with_payment_breakdown(cleaned_id, package_total, advance, balance)
+  ok = mongo_service.confirm_booking_with_payment_breakdown(
+    cleaned_id, package_total, advance, balance, base_price_inr=base_price, gst_inr=gst_inr
+  )
   if not ok:
     raise HTTPException(status_code=404, detail="booking not found")
 
@@ -224,6 +244,8 @@ def _admin_confirm_booking_payment(
         traveler_email,
         payload_for_mail,
         package_total_inr=package_total,
+        gst_inr=gst_inr,
+        gstin=GSTIN,
       )
     else:
       _run_email_background(
@@ -233,6 +255,8 @@ def _admin_confirm_booking_payment(
         package_total_inr=package_total,
         advance_payment_inr=advance,
         balance_due_inr=balance,
+        gst_inr=gst_inr,
+        gstin=GSTIN,
       )
   else:
     logger.warning("booking %s payment recorded but traveler has no email; skipping mail", cleaned_id)
@@ -248,6 +272,10 @@ def _admin_confirm_booking_payment(
   return {
     "message": "booking confirmed" if payment_status == "paid" else "advance payment recorded",
     "payment": payment_status,
+    "base_price_inr": base_price,
+    "gst_inr": gst_inr,
+    "gst_percent": GST_PERCENT,
+    "gstin": GSTIN,
     "package_total_inr": package_total,
     "advance_payment_inr": advance,
     "balance_due_inr": max(0, balance),
@@ -278,6 +306,8 @@ def _admin_mark_booking_fully_paid(booking_id: str) -> Dict[str, Any]:
       traveler_email,
       updated,
       package_total_inr=package_total,
+      gst_inr=int(updated.get("gstInr") or 0),
+      gstin=GSTIN,
     )
   else:
     logger.warning("booking %s fully paid but traveler has no email; skipping mail", cleaned_id)
@@ -286,6 +316,10 @@ def _admin_mark_booking_fully_paid(booking_id: str) -> Dict[str, Any]:
   return {
     "message": "full payment recorded",
     "payment": "paid",
+    "base_price_inr": int(updated.get("basePriceInr") or 0),
+    "gst_inr": int(updated.get("gstInr") or 0),
+    "gst_percent": GST_PERCENT,
+    "gstin": GSTIN,
     "package_total_inr": package_total,
     "advance_payment_inr": package_total,
     "balance_due_inr": 0,
@@ -331,12 +365,21 @@ def _traveler_inbox_email(booking_doc: Dict[str, Any]) -> str:
   return s if s and "@" in s else ""
 
 
+def _estimated_grand_total(doc: Dict[str, Any]) -> Optional[int]:
+  """GST-inclusive estimate shown before any payment is recorded."""
+  base = mongo_service.package_total_inr_for_booking(doc, None)
+  if base is None:
+    return None
+  _gst, grand_total = compute_grand_total_inr(base)
+  return grand_total
+
+
 def _notify_booking_created(doc: Dict[str, Any]) -> None:
   """Ops alert + traveller acknowledgement when online advance is not required."""
   email_service.notify_new_booking(doc, payment_pending=False)
   inbox = _traveler_inbox_email(doc)
   if inbox:
-    estimate = mongo_service.package_total_inr_for_booking(doc, None)
+    estimate = _estimated_grand_total(doc)
     email_service.notify_booking_pending_traveler(inbox, doc, package_total_inr=estimate)
 
 
@@ -356,7 +399,7 @@ def _save_catalogue_booking(doc: Dict[str, Any]) -> Dict[str, Any]:
     _run_email_background(_notify_admin_booking_attempt, doc)
     inbox = _traveler_inbox_email(doc)
     if inbox:
-      estimate = mongo_service.package_total_inr_for_booking(doc, None)
+      estimate = _estimated_grand_total(doc)
       _run_email_background(
         email_service.notify_booking_pending_traveler,
         inbox,
@@ -776,6 +819,8 @@ def razorpay_config():
     "advance_percent": advance_percent(),
     "advance_refund_days": RAZORPAY_ADVANCE_REFUND_DAYS,
     "requires_payment_to_confirm": razorpay_enabled(),
+    "gst_percent": GST_PERCENT,
+    "gstin": GSTIN,
   }
 
 
@@ -802,12 +847,19 @@ def razorpay_create_order_endpoint(payload: RazorpayCreateOrderRequest):
         status_code=400,
         detail="this trip has no catalogue price; online advance is not available",
       )
-    advance_inr, balance_inr, amount_paise = _payment_amounts_for_kind(package_total, payload.payment_kind)
+    breakdown = _payment_breakdown_for_kind(package_total, payload.payment_kind)
+    advance_inr, balance_inr, amount_paise = (
+      breakdown["pay_now_inr"],
+      breakdown["balance_inr"],
+      breakdown["amount_paise"],
+    )
     receipt = f"pend_{hashlib.sha256(pending_token.encode()).hexdigest()[:20]}"
     logger.info(
-      "create-order pending pricing kind=%s package_total_inr=%s pay_now_inr=%s amount_paise=%s people=%s",
+      "create-order pending pricing kind=%s base_price_inr=%s gst_inr=%s package_total_inr=%s pay_now_inr=%s amount_paise=%s people=%s",
       payload.payment_kind,
-      package_total,
+      breakdown["base_price_inr"],
+      breakdown["gst_inr"],
+      breakdown["package_total_inr"],
       advance_inr,
       amount_paise,
       doc.get("numberOfPeople"),
@@ -852,7 +904,11 @@ def razorpay_create_order_endpoint(payload: RazorpayCreateOrderRequest):
       "amount_paise": razorpay_amount,
       "currency": "INR",
       "key_id": RAZORPAY_KEY_ID,
-      "package_total_inr": package_total,
+      "base_price_inr": breakdown["base_price_inr"],
+      "gst_inr": breakdown["gst_inr"],
+      "gst_percent": GST_PERCENT,
+      "gstin": GSTIN,
+      "package_total_inr": breakdown["package_total_inr"],
       "advance_payment_inr": advance_inr,
       "balance_due_inr": balance_inr,
       "advance_percent": advance_percent() if payload.payment_kind == "advance" else 100,
@@ -885,12 +941,20 @@ def razorpay_create_order_endpoint(payload: RazorpayCreateOrderRequest):
       status_code=400,
       detail="this trip has no catalogue price; online advance is not available",
     )
-  advance_inr, balance_inr, amount_paise = _payment_amounts_for_kind(package_total, payload.payment_kind)
+  breakdown = _payment_breakdown_for_kind(package_total, payload.payment_kind)
+  advance_inr, balance_inr, amount_paise = (
+    breakdown["pay_now_inr"],
+    breakdown["balance_inr"],
+    breakdown["amount_paise"],
+  )
+  grand_total = breakdown["package_total_inr"]
   logger.info(
-    "create-order pricing booking=%s kind=%s package_total_inr=%s pay_now_inr=%s amount_paise=%s people=%s",
+    "create-order pricing booking=%s kind=%s base_price_inr=%s gst_inr=%s package_total_inr=%s pay_now_inr=%s amount_paise=%s people=%s",
     bid,
     payload.payment_kind,
-    package_total,
+    breakdown["base_price_inr"],
+    breakdown["gst_inr"],
+    grand_total,
     advance_inr,
     amount_paise,
     booking.get("numberOfPeople"),
@@ -932,7 +996,7 @@ def razorpay_create_order_endpoint(payload: RazorpayCreateOrderRequest):
   if not mongo_service.set_booking_razorpay_order(
     bid,
     order_id,
-    package_total,
+    grand_total,
     advance_inr,
     amount_paise,
     RAZORPAY_KEY_ID,
@@ -953,7 +1017,11 @@ def razorpay_create_order_endpoint(payload: RazorpayCreateOrderRequest):
     "amount_paise": razorpay_amount,
     "currency": "INR",
     "key_id": RAZORPAY_KEY_ID,
-    "package_total_inr": package_total,
+    "base_price_inr": breakdown["base_price_inr"],
+    "gst_inr": breakdown["gst_inr"],
+    "gst_percent": GST_PERCENT,
+    "gstin": GSTIN,
+    "package_total_inr": grand_total,
     "advance_payment_inr": advance_inr,
     "balance_due_inr": balance_inr,
     "advance_percent": advance_percent() if payload.payment_kind == "advance" else 100,
@@ -1047,12 +1115,13 @@ def razorpay_verify_endpoint(payload: RazorpayVerifyRequest):
     package_total = mongo_service.package_total_inr_for_booking(doc, None)
     if package_total is None:
       raise HTTPException(status_code=400, detail="could not determine package total")
-    advance_inr, _balance_inr, amount_paise = _payment_amounts_for_kind(package_total, payload.payment_kind)
+    breakdown = _payment_breakdown_for_kind(package_total, payload.payment_kind)
+    advance_inr, amount_paise = breakdown["pay_now_inr"], breakdown["amount_paise"]
     doc["confirmed"] = False
     doc["requiresOnlineAdvance"] = True
     doc["razorpayOrderId"] = order_id
     doc["razorpayKeyId"] = (RAZORPAY_KEY_ID or "").strip()
-    doc["razorpayPackageTotalInr"] = int(package_total)
+    doc["razorpayPackageTotalInr"] = int(breakdown["package_total_inr"])
     doc["razorpayAdvanceInr"] = int(advance_inr)
     doc["razorpayAmountPaise"] = int(amount_paise)
     doc["razorpayPaymentKind"] = payload.payment_kind
@@ -1123,7 +1192,7 @@ def razorpay_verify_endpoint(payload: RazorpayVerifyRequest):
     package_total = mongo_service.package_total_inr_for_booking(booking, None)
     if package_total is None:
       raise HTTPException(status_code=400, detail="could not determine package total")
-    advance_inr, _, _ = _payment_amounts_for_kind(package_total, payment_kind)
+    advance_inr = _payment_breakdown_for_kind(package_total, payment_kind)["pay_now_inr"]
   mongo_service.set_booking_razorpay_payment_refs(booking_id, payment_id)
   result = _admin_confirm_booking_payment(booking_id, advance_inr, None)
   logger.info(
@@ -1151,6 +1220,8 @@ def guest_booking(payload: GuestBookingRequest):
     [c.model_dump() for c in payload.additional_contacts],
   )
   trip = mongo_service.find_trip_by_id(payload.trip_id)
+  if trip and trip.get("tripFull"):
+    raise HTTPException(status_code=400, detail="This trip is full. No more travelers can be added.")
   doc = {
     "tripType": "defined_trip",
     "tripId": payload.trip_id,
@@ -1177,6 +1248,8 @@ def user_booking(payload: dict, authorization: Optional[str] = Header(default=No
   trip = mongo_service.find_trip_by_id(trip_id)
   if not trip:
     raise HTTPException(status_code=404, detail="trip not found")
+  if trip.get("tripFull"):
+    raise HTTPException(status_code=400, detail="This trip is full. No more travelers can be added.")
 
   user = mongo_service.find_user_by_email(token_payload.get("email", ""))
   if not user:
@@ -1304,6 +1377,10 @@ def user_add_booking_members(
       status_code=400,
       detail="This booking is fully paid. Contact Wonder Baboon to add more travelers.",
     )
+  if booking.get("tripType") == "defined_trip" and booking.get("tripId"):
+    trip = mongo_service.find_trip_by_id(str(booking["tripId"]))
+    if trip and trip.get("tripFull"):
+      raise HTTPException(status_code=400, detail="This trip is full. No more travelers can be added.")
 
   return _apply_booking_member_update(booking_id, [c.model_dump() for c in payload.additional_contacts], "user")
 

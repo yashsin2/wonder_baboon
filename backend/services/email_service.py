@@ -42,6 +42,8 @@ def backpacker_confirmation_html(
   advance_inr: int,
   balance_inr: int,
   booking_display_id: str,
+  gst_inr: int = 0,
+  gstin: str = "",
 ) -> str:
   greeting = full_name.strip() if full_name else "Explorer"
 
@@ -77,10 +79,11 @@ def backpacker_confirmation_html(
         <h2 style="margin:24px 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:0.2em;color:{forest};">Ledger on the ridge</h2>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-radius:10px;overflow:hidden;border:1px solid #dce3d9;">
           <tr style="background:{forest};color:#eef6f2;"><td colspan="2" style="padding:12px 16px;font-size:13px;font-weight:700;">Your backpacking math</td></tr>
-          <tr><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#ffffff;">Estimated package total (per-person rate × hikers)</td><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#ffffff;text-align:right;font-weight:800;color:{forest};">{_inr(package_total_inr)}</td></tr>
+          <tr><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#ffffff;">Estimated package total (incl. GST, per-person rate × hikers)</td><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#ffffff;text-align:right;font-weight:800;color:{forest};">{_inr(package_total_inr)}</td></tr>
           <tr><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#fafafa;">Advance received ✓</td><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#fafafa;text-align:right;font-weight:800;color:#166534;">− {_inr(advance_inr)}</td></tr>
           <tr><td style="padding:14px 16px;background:{sand};font-weight:800;">Balance due before wheels up</td><td style="padding:14px 16px;background:{sand};text-align:right;font-weight:900;font-size:18px;color:{accent};">{_inr(balance_inr)}</td></tr>
         </table>
+        <p style="margin:10px 0 0;font-size:12px;color:#6b6054;">Includes {_inr(gst_inr)} GST (5%). GSTIN: {_safe(gstin)}</p>
         <p style="margin:22px 0 0;font-size:13px;line-height:1.55;color:#5c5449;">
           Stash receipts for the campfire stories. Reply to this email or ping us if the trail map needs a tweak.
         </p>
@@ -105,6 +108,8 @@ def backpacking_confirmation_plain_text(
   advance_inr: int,
   balance_inr: int,
   booking_display_id: str,
+  gst_inr: int = 0,
+  gstin: str = "",
 ) -> str:
   g = full_name.strip() if full_name else "Explorer"
   return (
@@ -113,9 +118,10 @@ def backpacking_confirmation_plain_text(
     f"Tribe size: {people_line}\n"
     f"Reference: {booking_display_id}\n\n"
     "--- Your backpacking ledger ---\n"
-    f"Package total (estimate): {_inr(package_total_inr)}\n"
+    f"Package total (estimate, incl. GST): {_inr(package_total_inr)}\n"
     f"Advance received: {_inr(advance_inr)}\n"
-    f"Balance due: {_inr(balance_inr)}\n\n"
+    f"Balance due: {_inr(balance_inr)}\n"
+    f"Includes {_inr(gst_inr)} GST (5%). GSTIN: {gstin}\n\n"
     "Questions? Just reply — we're here between trails.\n"
     "Team Wonder Baboon\n"
   )
@@ -586,6 +592,8 @@ class EmailService:
     package_total_inr: int,
     advance_payment_inr: int,
     balance_due_inr: int,
+    gst_inr: int = 0,
+    gstin: str = "",
   ) -> None:
     """Celebrate with the guest; failures are logged only (booking already saved)."""
     dest = str(booking.get("travelDestination") or "Trip")
@@ -621,6 +629,8 @@ class EmailService:
       advance_inr=int(advance_payment_inr),
       balance_inr=int(balance_due_inr),
       booking_display_id=booking_display,
+      gst_inr=int(gst_inr),
+      gstin=gstin,
     )
     html_body = backpacker_confirmation_html(**kw)
     plain = backpacking_confirmation_plain_text(**kw)
@@ -634,6 +644,8 @@ class EmailService:
     booking: Dict[str, Any],
     *,
     package_total_inr: int,
+    gst_inr: int = 0,
+    gstin: str = "",
   ) -> None:
     """All dues cleared; remaining balance is zero."""
     dest = str(booking.get("travelDestination") or "Trip")
@@ -677,9 +689,10 @@ class EmailService:
         </p>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-radius:10px;overflow:hidden;border:1px solid #dce3d9;">
           <tr style="background:{forest};color:#eef6f2;"><td colspan="2" style="padding:12px 16px;font-size:13px;font-weight:700;">Payment summary</td></tr>
-          <tr><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#ffffff;">Package total</td><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#ffffff;text-align:right;font-weight:800;">{_inr(package_total_inr)}</td></tr>
+          <tr><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#ffffff;">Package total (incl. {_inr(gst_inr)} GST)</td><td style="padding:14px 16px;border-bottom:1px solid #eae4d8;background:#ffffff;text-align:right;font-weight:800;">{_inr(package_total_inr)}</td></tr>
           <tr><td style="padding:14px 16px;background:{sand};font-weight:800;">Remaining balance</td><td style="padding:14px 16px;background:{sand};text-align:right;font-weight:900;font-size:18px;color:#166534;">{_inr(0)}</td></tr>
         </table>
+        <p style="margin:10px 0 0;font-size:12px;color:#6b6054;">GSTIN: {_safe(gstin)}</p>
         <p style="margin:18px 0 0;font-size:13px;line-height:1.55;color:#5c5449;">
           Reference: <span style="font-family:monospace;">{_safe(booking_display)}</span>
         </p>
@@ -698,8 +711,9 @@ class EmailService:
         f"We've received your full payment for {dest} on {travel_human}.",
         "",
         "--- Payment summary ---",
-        f"Package total:       {_inr(package_total_inr)}",
+        f"Package total (incl. {_inr(gst_inr)} GST): {_inr(package_total_inr)}",
         f"Remaining balance:   {_inr(0)}",
+        f"GSTIN: {gstin}",
         "",
         f"Reference: {booking_display}",
         "",

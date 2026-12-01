@@ -1,4 +1,4 @@
-import { API_BASE_URL, clearSession, getSession, handleExpiredSession, isUpcomingTravelDate, parseError, ROUTES } from "./config.js?v=20261125171901";
+import { API_BASE_URL, clearSession, getSession, handleExpiredSession, isUpcomingTravelDate, parseError, ROUTES } from "./config.js";
 const { token, user } = getSession();
 if (!token || !user || user.role !== "user") {
     window.location.href = ROUTES.auth;

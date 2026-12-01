@@ -207,7 +207,7 @@ export function setupBookingPaymentUi(
     if (cfg.enabled) {
       if (note) {
         note.hidden = false;
-        note.textContent = bookingAdvanceNoticeText(cfg.advance_percent, cfg.advance_refund_days ?? 12);
+        note.textContent = bookingAdvanceNoticeText(cfg.advance_percent, cfg.advance_refund_days ?? 12, cfg.gst_percent ?? 5);
       }
       if (payAdvance) {
         payAdvance.disabled = false;

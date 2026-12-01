@@ -1,4 +1,4 @@
-import { API_BASE_URL, getSession, handleExpiredSession, mountWbModal, parseError, redirectToLogin, showMessagePopup } from "./config.js?v=20261125171901";
+import { API_BASE_URL, getSession, handleExpiredSession, mountWbModal, parseError, redirectToLogin, showMessagePopup } from "./config.js";
 const MOODS = ["Emotional", "Funny", "Adventure", "Food", "Soul-searching", "Budget tips"];
 const MAX_PHOTOS = 6;
 const MAX_PHOTO_BYTES = 20 * 1024 * 1024;

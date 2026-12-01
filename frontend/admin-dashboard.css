@@ -468,8 +468,8 @@ body.admin-page {
 }
 
 .search-bar input {
-  flex: 1;
-  min-width: 220px;
+  flex: 1 1 220px;
+  min-width: 0;
   padding: 11px 14px;
   border: 1px solid var(--adm-border);
   border-radius: 8px;
@@ -909,6 +909,10 @@ body.admin-page {
 .badge-pub--no {
   background: #fff7ed;
   color: #c2410c;
+}
+.badge-full--yes {
+  background: #fef2f2;
+  color: #b91c1c;
 }
 
 .trip-manage-actions {

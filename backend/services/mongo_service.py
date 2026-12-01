@@ -14,7 +14,15 @@ from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from auth_utils import hash_password
-from config import ADMIN_PASSWORD, ADMIN_USERNAME, MONGO_URI, ROOT_DIR, TRAVEL_GALLERY_COLLECTION
+from config import (
+  ADMIN_PASSWORD,
+  ADMIN_USERNAME,
+  GST_PERCENT,
+  GSTIN,
+  MONGO_URI,
+  ROOT_DIR,
+  TRAVEL_GALLERY_COLLECTION,
+)
 from models import TRIP_STYLE_SLUGS
 
 logger = logging.getLogger(__name__)
@@ -286,6 +294,7 @@ class MongoService:
           "imageUrl": 1,
           "itineraryHtml": 1,
           "tripStyle": 1,
+          "tripFull": 1,
         },
       ).sort("startDate", ASCENDING)
     )
@@ -406,6 +415,12 @@ class MongoService:
       return None
     return self.user_trip_collection.find_one({"razorpayOrderId": oid})
 
+  @staticmethod
+  def _gst_inr(base_price_inr: int) -> int:
+    import math
+
+    return int(math.ceil(max(0, int(base_price_inr)) * GST_PERCENT / 100))
+
   def package_total_inr_for_booking(self, booking: dict, trip_total_override: Optional[int]) -> Optional[int]:
     """Catalogue trip: price × headcount; planned trip: requires admin override."""
     people = max(1, int(booking.get("numberOfPeople") or 1))
@@ -433,6 +448,8 @@ class MongoService:
     package_total_inr: int,
     advance_payment_inr: int,
     balance_due_inr: int,
+    base_price_inr: Optional[int] = None,
+    gst_inr: Optional[int] = None,
   ) -> bool:
     raw = (booking_id or "").strip()
     if not raw:
@@ -450,6 +467,12 @@ class MongoService:
         "balanceDueInr": max(0, balance),
       }
     }
+    if base_price_inr is not None:
+      update["$set"]["basePriceInr"] = int(base_price_inr)
+    if gst_inr is not None:
+      update["$set"]["gstInr"] = int(gst_inr)
+      update["$set"]["gstPercent"] = GST_PERCENT
+      update["$set"]["gstin"] = GSTIN
     if payment_status == "paid":
       update["$set"]["fullyPaidAt"] = now
     id_clauses: List[Dict[str, Any]] = [{"_id": raw}]
@@ -564,6 +587,7 @@ class MongoService:
       "endDate": payload["end_date"],
       "imageUrl": f"./assets/{payload['image_name']}",
       "published": payload.get("published", True),
+      "tripFull": bool(payload.get("trip_full", False)),
       "tripStyle": normalize_trip_style(payload.get("trip_style")),
       "createdAt": datetime.utcnow(),
     }
@@ -601,6 +625,8 @@ class MongoService:
       update["endDate"] = str(fields["end_date"]).strip()
     if "published" in fields and fields["published"] is not None:
       update["published"] = bool(fields["published"])
+    if "trip_full" in fields and fields["trip_full"] is not None:
+      update["tripFull"] = bool(fields["trip_full"])
     if "trip_style" in fields and fields["trip_style"] is not None:
       update["tripStyle"] = normalize_trip_style(str(fields["trip_style"]))
     if "image_name" in fields and fields["image_name"] is not None:
@@ -766,7 +792,7 @@ class MongoService:
       booking["_id"] = str(booking["_id"])
       total = self.package_total_inr_for_booking(booking, None)
       if total is not None:
-        booking["computedPackageTotalInr"] = total
+        booking["computedPackageTotalInr"] = total + self._gst_inr(total)
       self._sync_booking_payment_status(booking, persist=True)
     return bookings
 
@@ -801,7 +827,8 @@ class MongoService:
       trip = self.find_trip_by_id(str(booking["tripId"]))
       if trip and trip.get("price") is not None:
         per_person = int(trip["price"])
-        new_total = per_person * people
+        base_total = per_person * people
+        new_total = base_total + self._gst_inr(base_total)
       else:
         old_people = max(1, int(booking.get("numberOfPeople") or 1))
         old_total = int(booking.get("packageTotalInr") or 0)
