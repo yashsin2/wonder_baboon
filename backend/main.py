@@ -53,6 +53,7 @@ from models import (
   AdminConfirmPaymentFields,
   AdminMarkFullPaymentRequest,
   AdminTripCreateRequest,
+  AdminTripStaysRequest,
   AdminTripUpdateRequest,
   EmailOtpRequest,
   ForgotPasswordOtpRequest,
@@ -450,6 +451,24 @@ def _booking_belongs_to_user(booking: dict, email: str, mobile: Optional[str]) -
   return False
 
 
+def _viewer_can_pay_booking(booking: dict, email: str, mobile: Optional[str]) -> bool:
+  """Lead traveler (owner) or any additional traveler (companion) on this booking."""
+  if _booking_belongs_to_user(booking, email, mobile):
+    return True
+  email_l = (email or "").strip().lower()
+  mobile_s = (mobile or "").strip()
+  for contact in booking.get("travelerContacts") or []:
+    if not isinstance(contact, dict):
+      continue
+    c_email = str(contact.get("email") or "").strip().lower()
+    c_mobile = str(contact.get("mobile") or "").strip()
+    if email_l and c_email == email_l:
+      return True
+    if mobile_s and c_mobile and c_mobile == mobile_s:
+      return True
+  return False
+
+
 def _apply_booking_member_update(
   booking_id: str,
   additional_contacts: List[Dict[str, str]],
@@ -825,7 +844,10 @@ def razorpay_config():
 
 
 @app.post("/api/payments/razorpay/create-order")
-def razorpay_create_order_endpoint(payload: RazorpayCreateOrderRequest):
+def razorpay_create_order_endpoint(
+  payload: RazorpayCreateOrderRequest,
+  authorization: Optional[str] = Header(default=None),
+):
   pending_token = (payload.pending_token or "").strip()
   bid = (payload.booking_id or "").strip()
   logger.info("create-order start booking_id=%s pending=%s kind=%s", bid or "—", bool(pending_token), payload.payment_kind)
@@ -921,6 +943,81 @@ def razorpay_create_order_endpoint(payload: RazorpayCreateOrderRequest):
     logger.warning("create-order booking not found id=%s", bid)
     raise HTTPException(status_code=404, detail="booking not found")
   payment_state = str(booking.get("payment") or "unpaid")
+
+  if payload.payment_kind == "balance":
+    token_payload = _require_user(authorization)
+    user = mongo_service.find_user_by_email(token_payload.get("email", ""))
+    if not user:
+      raise HTTPException(status_code=404, detail="user not found")
+    if not _viewer_can_pay_booking(booking, user.get("email", ""), user.get("mobile")):
+      raise HTTPException(status_code=403, detail="not your booking")
+    if payment_state == "paid":
+      raise HTTPException(status_code=400, detail="This booking is already fully paid.")
+    if payment_state != "advance_paid":
+      raise HTTPException(status_code=400, detail="Pay the advance before paying the balance.")
+    balance_due = int(booking.get("balanceDueInr") or 0)
+    if balance_due < 1:
+      raise HTTPException(status_code=400, detail="No balance is due on this booking.")
+    balance_amount_paise = max(MIN_AMOUNT_PAISE, balance_due * 100)
+    logger.info(
+      "create-order balance pricing booking=%s balance_due_inr=%s amount_paise=%s",
+      bid,
+      balance_due,
+      balance_amount_paise,
+    )
+    try:
+      order = razorpay_create_order(
+        balance_amount_paise,
+        receipt=f"{bid}_bal",
+        notes={"booking_id": bid, "payment_kind": "balance"},
+      )
+    except RazorpayAuthError as error:
+      logger.error("create-order RazorpayAuthError balance booking=%s: %s", bid, error)
+      raise HTTPException(
+        status_code=401,
+        detail=_public_payment_error(
+          error,
+          "Online payment is temporarily unavailable. Please try again shortly or contact us.",
+        ),
+      ) from error
+    except (RazorpayOrderError, ValueError) as error:
+      logger.error("create-order order error balance booking=%s: %s", bid, error, exc_info=True)
+      raise HTTPException(
+        status_code=500,
+        detail=_public_payment_error(error, "Could not create the payment order. Please try again."),
+      ) from error
+    order_id = str(order.get("id") or "").strip()
+    if not order_id:
+      logger.error("create-order missing order id balance booking=%s response=%s", bid, order)
+      raise HTTPException(status_code=502, detail="could not create payment order")
+    razorpay_amount = int(order.get("amount") or balance_amount_paise)
+    if razorpay_amount < MIN_AMOUNT_PAISE:
+      raise HTTPException(status_code=502, detail="Razorpay returned an invalid order amount")
+    if not mongo_service.set_booking_razorpay_balance_order(
+      bid, order_id, balance_due, balance_amount_paise, RAZORPAY_KEY_ID
+    ):
+      logger.error("create-order balance mongo attach failed booking=%s order=%s", bid, order_id)
+      raise HTTPException(status_code=400, detail="could not attach payment order to booking")
+    logger.info(
+      "create-order ok balance booking=%s order_id=%s amount_paise=%s key_prefix=%s",
+      bid,
+      order_id,
+      razorpay_amount,
+      (RAZORPAY_KEY_ID or "")[:16],
+    )
+    return {
+      "order_id": order_id,
+      "amount": razorpay_amount,
+      "amount_paise": razorpay_amount,
+      "currency": "INR",
+      "key_id": RAZORPAY_KEY_ID,
+      "package_total_inr": int(booking.get("packageTotalInr") or 0),
+      "advance_payment_inr": int(booking.get("advancePaymentInr") or 0),
+      "balance_due_inr": balance_due,
+      "advance_percent": 100,
+      "payment_kind": "balance",
+    }
+
   if payment_state not in ("", "unpaid"):
     logger.warning(
       "create-order booking not unpaid id=%s payment=%s confirmed=%s",
@@ -1031,9 +1128,12 @@ def razorpay_create_order_endpoint(payload: RazorpayCreateOrderRequest):
 
 # Standard Checkout aliases
 @app.post("/api/create-order")
-def api_create_order_alias(payload: RazorpayCreateOrderRequest):
+def api_create_order_alias(
+  payload: RazorpayCreateOrderRequest,
+  authorization: Optional[str] = Header(default=None),
+):
   """Create Razorpay order for a pending booking (Wonder Baboon flow)."""
-  return razorpay_create_order_endpoint(payload)
+  return razorpay_create_order_endpoint(payload, authorization)
 
 
 def _resolve_booking_for_razorpay_payment(
@@ -1078,7 +1178,10 @@ def _resolve_booking_for_razorpay_payment(
 
 
 @app.post("/api/payments/razorpay/verify")
-def razorpay_verify_endpoint(payload: RazorpayVerifyRequest):
+def razorpay_verify_endpoint(
+  payload: RazorpayVerifyRequest,
+  authorization: Optional[str] = Header(default=None),
+):
   order_id = payload.razorpay_order_id.strip()
   payment_id = payload.razorpay_payment_id.strip()
   pending_token = (payload.pending_token or "").strip()
@@ -1151,6 +1254,102 @@ def razorpay_verify_endpoint(payload: RazorpayVerifyRequest):
       exc.detail,
     )
     raise
+
+  if payload.payment_kind == "balance":
+    token_payload = _require_user(authorization)
+    user = mongo_service.find_user_by_email(token_payload.get("email", ""))
+    if not user:
+      raise HTTPException(status_code=404, detail="user not found")
+    if not _viewer_can_pay_booking(booking, user.get("email", ""), user.get("mobile")):
+      raise HTTPException(status_code=403, detail="not your booking")
+    if booking.get("payment") == "paid":
+      logger.info("verify-payment balance already fully paid booking=%s", booking_id)
+      return {
+        "message": "booking already fully paid",
+        "payment": "paid",
+        "package_total_inr": int(booking.get("packageTotalInr") or 0),
+        "advance_payment_inr": int(booking.get("advancePaymentInr") or 0),
+        "balance_due_inr": 0,
+      }
+    if booking.get("payment") != "advance_paid":
+      raise HTTPException(status_code=400, detail="no balance payment is due for this booking")
+    stored_order = str(booking.get("razorpayOrderId") or "").strip()
+    if stored_order and stored_order != order_id:
+      logger.warning(
+        "verify-payment balance order mismatch booking=%s stored=%s paid=%s",
+        booking_id,
+        stored_order,
+        order_id,
+      )
+      raise HTTPException(status_code=400, detail="payment order does not match this booking")
+    if not verify_payment_signature(
+      order_id,
+      payload.razorpay_payment_id,
+      payload.razorpay_signature,
+    ):
+      logger.warning(
+        "razorpay signature verify failed balance booking=%s order=%s payment=%s",
+        booking_id,
+        order_id,
+        payment_id,
+      )
+      raise HTTPException(
+        status_code=400,
+        detail="payment verification failed — contact Wonder Baboon with your payment reference",
+      )
+    stored_amount_paise = int(booking.get("razorpayAmountPaise") or 0)
+    amount_inr = (
+      stored_amount_paise // 100
+      if stored_amount_paise >= MIN_AMOUNT_PAISE
+      else int(booking.get("balanceDueInr") or 0)
+    )
+    amount_inr = max(1, amount_inr)
+    mongo_service.set_booking_razorpay_payment_refs(booking_id, payment_id)
+    updated = mongo_service.apply_balance_payment(booking_id, amount_inr)
+    if not updated:
+      refreshed = mongo_service.find_booking_by_id(booking_id)
+      if refreshed and refreshed.get("payment") == "paid":
+        logger.info("verify-payment balance race lost but already settled booking=%s", booking_id)
+        return {
+          "message": "booking already fully paid",
+          "payment": "paid",
+          "package_total_inr": int(refreshed.get("packageTotalInr") or 0),
+          "advance_payment_inr": int(refreshed.get("advancePaymentInr") or 0),
+          "balance_due_inr": 0,
+        }
+      logger.error("verify-payment balance apply failed booking=%s order=%s payment=%s", booking_id, order_id, payment_id)
+      raise HTTPException(
+        status_code=409,
+        detail="could not record this payment — contact Wonder Baboon with your payment reference",
+      )
+    new_balance = int(updated.get("balanceDueInr") or 0)
+    new_status = str(updated.get("payment") or "advance_paid")
+    traveler_email = str(updated.get("email") or "").strip()
+    if new_status == "paid" and traveler_email:
+      _run_email_background(
+        email_service.notify_full_payment_received_traveler,
+        traveler_email,
+        updated,
+        package_total_inr=int(updated.get("packageTotalInr") or 0),
+        gst_inr=int(updated.get("gstInr") or 0),
+        gstin=GSTIN,
+      )
+    logger.info(
+      "verify-payment balance ok booking=%s order=%s payment=%s new_status=%s new_balance=%s",
+      booking_id,
+      order_id,
+      payment_id,
+      new_status,
+      new_balance,
+    )
+    return {
+      "message": "full payment recorded" if new_status == "paid" else "balance payment recorded",
+      "payment": new_status,
+      "package_total_inr": int(updated.get("packageTotalInr") or 0),
+      "advance_payment_inr": int(updated.get("advancePaymentInr") or 0),
+      "balance_due_inr": new_balance,
+    }
+
   if booking.get("payment") == "advance_paid":
     logger.info("verify-payment already advance_paid booking=%s", booking_id)
     return {
@@ -1206,9 +1405,12 @@ def razorpay_verify_endpoint(payload: RazorpayVerifyRequest):
 
 
 @app.post("/api/verify-payment")
-def api_verify_payment_alias(payload: RazorpayVerifyRequest):
+def api_verify_payment_alias(
+  payload: RazorpayVerifyRequest,
+  authorization: Optional[str] = Header(default=None),
+):
   """Verify Standard Checkout signature and confirm booking advance."""
-  result = razorpay_verify_endpoint(payload)
+  result = razorpay_verify_endpoint(payload, authorization)
   return {"success": True, **result}
 
 
@@ -1582,6 +1784,25 @@ def admin_clear_trip_itinerary(trip_id: str, _: dict = Depends(require_admin)):
   if not mongo_service.set_trip_itinerary_html(trip_id, None):
     raise HTTPException(status_code=404, detail="trip not found")
   return {"message": "custom itinerary removed"}
+
+
+@app.put("/api/admin/trips/{trip_id}/stays")
+def admin_set_trip_stays(
+  trip_id: str,
+  payload: AdminTripStaysRequest,
+  _: dict = Depends(require_admin),
+):
+  """Full replace of this trip's stay/contact stops, plus the one driver fixed for the whole
+  journey. Travelers only see these after paying."""
+  stays = [s.model_dump() for s in payload.stays]
+  if not mongo_service.set_trip_stays(trip_id, stays, payload.driver_name, payload.driver_phone):
+    raise HTTPException(status_code=404, detail="trip not found")
+  return {
+    "message": "stays saved",
+    "stays": stays,
+    "driver_name": payload.driver_name,
+    "driver_phone": payload.driver_phone,
+  }
 
 
 GALLERY_IMAGE_EXTS = {"jpg", "jpeg", "png", "webp", "gif"}

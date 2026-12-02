@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import certifi
 from bson import ObjectId
-from pymongo import ASCENDING, DESCENDING, MongoClient
+from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument
 from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError, PyMongoError
@@ -383,6 +383,47 @@ class MongoService:
     )
     return result.matched_count > 0
 
+  def apply_balance_payment(self, booking_id: str, amount_inr: int) -> Optional[dict]:
+    """Atomically settle a verified balance top-up against an advance_paid booking.
+
+    Uses the amount actually captured by Razorpay (fixed at order-creation time), not the
+    booking's *current* balanceDueInr, so a traveler added after the order was created can't
+    shrink or inflate what this payment clears. Guarded by a compare-and-swap on
+    payment == "advance_paid" so a retried/duplicate verify call (or two tabs racing) can only
+    ever apply the payment once — the loser sees no match and returns None.
+    """
+    raw = (booking_id or "").strip()
+    amount = max(0, int(amount_inr))
+    if not raw or amount < 1:
+      return None
+    booking = self.find_booking_by_id(raw)
+    if not booking or booking.get("payment") != "advance_paid":
+      return None
+    current_balance = int(booking.get("balanceDueInr") or 0)
+    new_balance = max(0, current_balance - amount)
+    new_advance = int(booking.get("advancePaymentInr") or 0) + amount
+    new_status = "paid" if new_balance <= 0 else "advance_paid"
+    now = datetime.utcnow()
+    update: Dict[str, Any] = {
+      "$set": {
+        "payment": new_status,
+        "advancePaymentInr": new_advance,
+        "balanceDueInr": new_balance,
+      }
+    }
+    if new_status == "paid":
+      update["$set"]["fullyPaidAt"] = now
+    id_clauses: List[Dict[str, Any]] = [{"_id": raw}]
+    try:
+      id_clauses.insert(0, {"_id": ObjectId(raw)})
+    except Exception:
+      pass
+    return self.user_trip_collection.find_one_and_update(
+      {"$and": [{"$or": id_clauses}, {"payment": "advance_paid"}]},
+      update,
+      return_document=ReturnDocument.AFTER,
+    )
+
   def set_booking_razorpay_payment_refs(self, booking_id: str, razorpay_payment_id: str) -> bool:
     raw = (booking_id or "").strip()
     if not raw:
@@ -665,6 +706,32 @@ class MongoService:
     )
     return result.matched_count > 0
 
+  def set_trip_stays(
+    self,
+    trip_id: str,
+    stays: List[Dict[str, Any]],
+    driver_name: Optional[str] = None,
+    driver_phone: Optional[str] = None,
+  ) -> bool:
+    """Full replace of a trip's stay/contact list, plus the one driver fixed for the whole journey."""
+    try:
+      oid = self._trip_object_id(trip_id)
+    except Exception:
+      return False
+    update: Dict[str, Any] = {
+      "$set": {"stays": stays, "staysUpdatedAt": datetime.utcnow()},
+    }
+    if driver_name:
+      update["$set"]["driverName"] = driver_name
+    else:
+      update.setdefault("$unset", {})["driverName"] = ""
+    if driver_phone:
+      update["$set"]["driverPhone"] = driver_phone
+    else:
+      update.setdefault("$unset", {})["driverPhone"] = ""
+    result = self.add_trip_collection.update_one({"_id": oid}, update)
+    return result.matched_count > 0
+
   def _effective_payment_status(self, booking: dict) -> str:
     """Align payment label with balance (fixes stale paid + balance > 0)."""
     current = str(booking.get("payment") or "unpaid").strip().lower()
@@ -746,6 +813,25 @@ class MongoService:
         trip = self.find_trip_by_id(str(tid))
         if trip and trip.get("itineraryHtml"):
           booking["itineraryHtml"] = trip["itineraryHtml"]
+        raw_stays = trip.get("stays") if trip else None
+        if raw_stays:
+          # Older trips saved the driver per-stay before the driver became one fixed
+          # contact for the whole journey; fall back to the first stay's driver until
+          # an admin re-saves this trip's stays with the new top-level driver fields.
+          legacy_driver_name = next((s.get("driver_name") for s in raw_stays if s.get("driver_name")), None)
+          legacy_driver_phone = next((s.get("driver_phone") for s in raw_stays if s.get("driver_phone")), None)
+          booking["stays"] = [
+            {k: v for k, v in s.items() if k not in ("driver_name", "driver_phone")} for s in raw_stays
+          ]
+        else:
+          legacy_driver_name = None
+          legacy_driver_phone = None
+        driver_name = (trip.get("driverName") if trip else None) or legacy_driver_name
+        driver_phone = (trip.get("driverPhone") if trip else None) or legacy_driver_phone
+        if driver_name:
+          booking["driverName"] = driver_name
+        if driver_phone:
+          booking["driverPhone"] = driver_phone
       visible.append(booking)
     return visible
 

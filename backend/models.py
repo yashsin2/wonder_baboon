@@ -319,7 +319,7 @@ class AdminConfirmBookingRequest(AdminConfirmPaymentFields):
     return value.strip()
 
 
-PaymentKind = Literal["advance", "full"]
+PaymentKind = Literal["advance", "full", "balance"]
 
 
 class RazorpayCreateOrderRequest(BaseModel):
@@ -349,6 +349,8 @@ class RazorpayCreateOrderRequest(BaseModel):
     has_token = bool(self.pending_token)
     if has_id == has_token:
       raise ValueError("provide exactly one of booking_id or pending_token")
+    if self.payment_kind == "balance" and not has_id:
+      raise ValueError("balance payments require an existing booking_id")
     return self
 
 
@@ -382,6 +384,8 @@ class RazorpayVerifyRequest(BaseModel):
     has_token = bool(self.pending_token)
     if has_id == has_token:
       raise ValueError("provide exactly one of booking_id or pending_token")
+    if self.payment_kind == "balance" and not has_id:
+      raise ValueError("balance payments require an existing booking_id")
     return self
 
 
@@ -471,6 +475,62 @@ class AdminTripUpdateRequest(BaseModel):
     if self.start_date and self.end_date and self.end_date < self.start_date:
       raise ValueError("end date cannot be before the start date")
     return self
+
+
+class TripStayItem(BaseModel):
+  """One stop on the trip: where travelers stay, and who to call. Shown to travelers only
+  after their booking is confirmed (advance or full payment), never on the public trip page."""
+
+  day_label: str = Field(min_length=1, max_length=40)
+  stay_name: str = Field(min_length=2, max_length=120)
+  location: Optional[str] = Field(default=None, max_length=120)
+  owner_name: Optional[str] = Field(default=None, max_length=80)
+  owner_phone: str
+
+  @field_validator("day_label", "stay_name")
+  @classmethod
+  def validate_required_text(cls, value: str) -> str:
+    return sanitize_text(value)
+
+  @field_validator("location", "owner_name", mode="before")
+  @classmethod
+  def validate_optional_text(cls, value: object) -> Optional[str]:
+    if value is None:
+      return None
+    cleaned = str(value).strip()
+    return sanitize_text(cleaned) if cleaned else None
+
+  @field_validator("owner_phone", mode="before")
+  @classmethod
+  def normalize_owner_phone(cls, value: object) -> str:
+    if value is None:
+      raise ValueError("please enter a valid stay owner phone number")
+    return normalize_indian_mobile(str(value))
+
+
+class AdminTripStaysRequest(BaseModel):
+  """Full replace of a trip's stay list, plus the one driver who's fixed for the whole journey
+  (not per-stop). Admin resends the whole set each time, like the itinerary."""
+
+  stays: List[TripStayItem] = Field(default_factory=list, max_length=20)
+  driver_name: Optional[str] = Field(default=None, max_length=80)
+  driver_phone: Optional[str] = Field(default=None, max_length=20)
+
+  @field_validator("driver_name", mode="before")
+  @classmethod
+  def validate_driver_name(cls, value: object) -> Optional[str]:
+    if value is None:
+      return None
+    cleaned = str(value).strip()
+    return sanitize_text(cleaned) if cleaned else None
+
+  @field_validator("driver_phone", mode="before")
+  @classmethod
+  def normalize_driver_phone(cls, value: object) -> Optional[str]:
+    if value is None:
+      return None
+    cleaned = str(value).strip()
+    return normalize_indian_mobile(cleaned) if cleaned else None
 
 
 GalleryStatus = Literal["completed", "coming_soon"]

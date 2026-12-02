@@ -67,6 +67,16 @@ export interface SessionUser {
   username?: string;
 }
 
+/** One stop on a trip: where travelers stay, and who to call. Only shown to travelers
+ * once their booking is paid (advance or full) — never on the public trip page. */
+export interface TripStay {
+  day_label: string;
+  stay_name: string;
+  location?: string;
+  owner_name?: string;
+  owner_phone: string;
+}
+
 export interface Trip {
   _id: string;
   title: string;
@@ -82,6 +92,11 @@ export interface Trip {
   tripStyle?: TripStyleSlug;
   /** Admin-set: blocks new bookings/travelers when true */
   tripFull?: boolean;
+  /** Admin-only in the trip-management list; travelers get this via their Booking instead */
+  stays?: TripStay[];
+  /** One driver, fixed for the whole journey (not per-stop) */
+  driverName?: string;
+  driverPhone?: string;
 }
 
 export interface Booking {
@@ -107,6 +122,11 @@ export interface Booking {
   packageTotalInr?: number;
   advancePaymentInr?: number;
   balanceDueInr?: number;
+  /** Stay contacts, copied from the trip once this booking is paid */
+  stays?: TripStay[];
+  /** One driver, fixed for the whole journey — also copied once the booking is paid */
+  driverName?: string;
+  driverPhone?: string;
 }
 
 export function getSession(): { token: string | null; user: SessionUser | null } {

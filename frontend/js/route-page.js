@@ -1,6 +1,7 @@
 import { collectExtraTravelers, extraTravelerBlocksHtml, wireExtraTravelerMobiles } from "./booking-form.js";
-import { API_BASE_URL, clearSession, getSession, handleExpiredSession, isUpcomingTravelDate, logger, parseError, saveSession, showMessagePopup, showSuccessModal, updateHeaderAuth, } from "./config.js";
+import { API_BASE_URL, clearSession, createWbModal, getSession, handleExpiredSession, isUpcomingTravelDate, logger, parseError, saveSession, showMessagePopup, showSuccessModal, updateHeaderAuth, } from "./config.js";
 import { getItineraryHtml } from "./trip-itineraries.js";
+import { payRemainingBalance } from "./razorpay-checkout.js";
 const page = (document.body.dataset.page || "");
 function authHeaders() {
     const { token } = getSession();
@@ -49,12 +50,17 @@ function bookingTravelersDisplay(b) {
     }
     return out;
 }
-function bookingItinerarySectionHtml(booking) {
+function bookingItineraryHtmlBody(booking) {
     const fromDb = (booking.itineraryHtml || "").trim();
-    const body = fromDb || getItineraryHtml(String(booking.travelDestination ?? ""), "") || "";
-    if (!body)
-        return "";
-    return `<section class="booking-detail-itinerary"><h4>Itinerary</h4><div class="itinerary-modal-body booking-detail-itinerary-inner">${body}</div></section>`;
+    return fromDb || getItineraryHtml(String(booking.travelDestination ?? ""), "") || "";
+}
+function openBookingItineraryModal(dest, html) {
+    if (!html)
+        return;
+    createWbModal(`Itinerary · ${escapeHtml(dest)}`, `<div class="wb-modal-body-scroll itinerary-modal-body">${html}</div>`, {
+        wide: true,
+        tall: true,
+    });
 }
 function userCanAddMembers(booking) {
     return booking.payment !== "paid";
@@ -77,10 +83,27 @@ function openBookingDetailModal(booking, options) {
     const companionNote = booking.viewerRole === "companion"
         ? `<p class="booking-companion-note">You're travelling on this trip — ${escapeHtml(booking.fullName || "your friend")} booked it for the group.</p>`
         : "";
-    const itineraryBlock = bookingItinerarySectionHtml(booking);
+    const itineraryHtml = bookingItineraryHtmlBody(booking);
+    const itineraryBtn = itineraryHtml
+        ? `<button type="button" class="booking-action" id="bookingItineraryBtn"><span aria-hidden="true">📋</span>Itinerary</button>`
+        : "";
     const maxAdd = Math.max(0, 20 - Number(booking.numberOfPeople || 1));
     const addMembersBtn = allowAddMembers && maxAdd > 0
-        ? `<button type="button" class="wb-primary booking-add-members-btn" id="bookingAddMembersBtn">Add more travelers</button>`
+        ? `<button type="button" class="booking-action" id="bookingAddMembersBtn"><span aria-hidden="true">➕</span>Add travelers</button>`
+        : "";
+    const balanceDue = Number(booking.balanceDueInr ?? 0);
+    const payBalanceBtn = booking.payment === "advance_paid" && balanceDue > 0
+        ? `<button type="button" class="booking-action booking-action--primary" id="bookingPayBalanceBtn">Pay remaining balance · ₹${balanceDue.toLocaleString("en-IN")}</button>`
+        : "";
+    const stays = Array.isArray(booking.stays) ? booking.stays : [];
+    const driverName = String(booking.driverName ?? "");
+    const driverPhone = String(booking.driverPhone ?? "");
+    const stayMapBtn = stays.length > 0 || driverPhone
+        ? `<button type="button" class="booking-action" id="bookingStayMapBtn"><span aria-hidden="true">🗺️</span>Stays &amp; driver</button>`
+        : "";
+    const secondaryActions = [itineraryBtn, stayMapBtn, addMembersBtn].filter(Boolean);
+    const actionsFooter = payBalanceBtn || secondaryActions.length
+        ? `<div class="booking-detail-actions booking-detail-actions--n${secondaryActions.length}">${payBalanceBtn}${secondaryActions.join("")}</div>`
         : "";
     const wrap = document.createElement("div");
     wrap.className = "wb-modal";
@@ -120,9 +143,8 @@ function openBookingDetailModal(booking, options) {
           <h4>Traveler names</h4>
           ${travelersHtml}
         </div>
-        ${itineraryBlock}
-        ${addMembersBtn ? `<div class="booking-detail-actions">${addMembersBtn}</div>` : ""}
       </div>
+      ${actionsFooter}
     </div>`;
     document.body.appendChild(wrap);
     const close = () => wrap.remove();
@@ -135,6 +157,223 @@ function openBookingDetailModal(booking, options) {
         close();
         openAddMembersModal(booking);
     });
+    wrap.querySelector("#bookingPayBalanceBtn")?.addEventListener("click", (e) => {
+        void handlePayBalanceClick(e.currentTarget, booking, close);
+    });
+    wrap.querySelector("#bookingStayMapBtn")?.addEventListener("click", () => {
+        openStayMapModal(String(booking.travelDestination ?? ""), stays, driverName, driverPhone);
+    });
+    wrap.querySelector("#bookingItineraryBtn")?.addEventListener("click", () => {
+        openBookingItineraryModal(String(booking.travelDestination ?? ""), itineraryHtml);
+    });
+}
+async function handlePayBalanceClick(btn, booking, closeModal) {
+    const { token, user } = getSession();
+    if (!token || !user) {
+        showMessagePopup("Log in to pay the remaining balance.", "error");
+        return;
+    }
+    const prevLabel = btn.textContent || "Pay remaining balance";
+    btn.disabled = true;
+    btn.textContent = "Opening payment…";
+    try {
+        const result = await payRemainingBalance(booking._id, token, { name: user.name, email: user.email, mobile: user.mobile }, String(booking.travelDestination ?? "your trip"), {
+            onAwaitingPayment: () => {
+                btn.textContent = "Waiting for payment…";
+            },
+        });
+        closeModal();
+        showSuccessModal(result.payment === "paid" ? "Fully paid" : "Payment received", result.message);
+        if (page === "upcoming")
+            await mountBookingsPage("upcoming");
+    }
+    catch (error) {
+        showMessagePopup(error instanceof Error ? error.message : "Payment could not be completed", "error");
+        btn.disabled = false;
+        btn.textContent = prevLabel;
+    }
+}
+function formatPhoneDisplay(raw) {
+    const digits = (raw || "").replace(/\D/g, "").slice(-10);
+    if (digits.length !== 10)
+        return escapeHtml(raw || "—");
+    return `${digits.slice(0, 5)} ${digits.slice(5)}`;
+}
+function telHref(raw) {
+    const digits = (raw || "").replace(/\D/g, "").slice(-10);
+    return digits.length === 10 ? `tel:+91${digits}` : "#";
+}
+/** Tapping a home shows only that stay's own details — the driver is a separate bus stop,
+ * since one driver covers the whole journey rather than belonging to any single stay. */
+function stayDetailCardHtml(stay) {
+    const rows = [];
+    if (stay.location) {
+        rows.push(`<div class="stay-detail-row"><span class="k">📍 Place</span><span class="v">${escapeHtml(stay.location)}</span></div>`);
+    }
+    rows.push(`<div class="stay-detail-row"><span class="k">🏨 Stay owner${stay.owner_name ? ` · ${escapeHtml(stay.owner_name)}` : ""}</span><span class="v"><a href="${telHref(stay.owner_phone)}">${formatPhoneDisplay(stay.owner_phone)}</a></span></div>`);
+    return `
+    <div class="stay-detail-card">
+      <h4>${escapeHtml(stay.day_label)} · ${escapeHtml(stay.stay_name)}</h4>
+      ${rows.join("")}
+    </div>`;
+}
+function driverDetailCardHtml(driverName, driverPhone) {
+    return `
+    <div class="stay-detail-card">
+      <h4>🚌 Your driver, for the whole journey</h4>
+      <div class="stay-detail-row"><span class="k">🚗 Driver${driverName ? ` · ${escapeHtml(driverName)}` : ""}</span><span class="v"><a href="${telHref(driverPhone)}">${formatPhoneDisplay(driverPhone)}</a></span></div>
+    </div>`;
+}
+/** Positions for the "N homes along a wavy road" map, fitted to the width actually available.
+ * The road is a continuous sine wave, so it always passes exactly through every home and every
+ * bus midpoint between them. Wide screens run it left→right; when the homes would be cramped,
+ * it turns and winds top→bottom instead, so it never needs sideways scrolling on a phone.
+ * `needsBus` guarantees at least one bus even with 0 or 1 homes, so the driver is always reachable. */
+function stayMapLayout(stopCount, needsBus, availWidth) {
+    const n = Math.max(stopCount, needsBus ? 2 : 1);
+    const segs = n - 1;
+    const avail = Math.max(200, Math.floor(availWidth));
+    const pad = 56;
+    const minStep = 110;
+    const horizontal = segs === 0 || avail - pad * 2 >= segs * minStep;
+    let width;
+    let height;
+    let at;
+    if (horizontal) {
+        const step = segs ? Math.min(170, (avail - pad * 2) / segs) : 0;
+        width = avail;
+        height = 220;
+        const startX = (avail - step * segs) / 2;
+        at = (t) => ({ x: startX + t * step, y: 110 + 44 * Math.sin(t * 1.15 + 0.3) });
+    }
+    else {
+        const step = 130;
+        width = avail;
+        height = pad * 2 + step * segs;
+        const amp = Math.min(70, avail / 2 - 64);
+        at = (t) => ({ x: avail / 2 + amp * Math.sin(t * 1.15 + 0.3), y: pad + t * step });
+    }
+    const points = Array.from({ length: stopCount }, (_, i) => at(i));
+    const busPoints = needsBus ? Array.from({ length: Math.max(1, segs) }, (_, i) => at(i + 0.5)) : [];
+    const samples = [];
+    const steps = Math.max(1, segs * 24);
+    for (let s = 0; s <= steps; s++) {
+        const p = at((segs * s) / steps);
+        samples.push(`${s === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+    }
+    return { width, height, points, busPoints, pathD: samples.join(" ") };
+}
+function stayMapCanvasHtml(stays, hasDriver, availWidth) {
+    const { width, height, points, busPoints, pathD } = stayMapLayout(stays.length, hasDriver, availWidth);
+    const homes = stays
+        .map((stay, i) => {
+        const p = points[i];
+        return `
+      <button type="button" class="stay-map-stop" style="left:${p.x.toFixed(1)}px;top:${p.y.toFixed(1)}px" data-stop="${i}" aria-label="${escapeHtml(stay.day_label)}: ${escapeHtml(stay.stay_name)}">
+        <span class="stay-map-stop-icon" aria-hidden="true">🏠</span>
+        <span class="stay-map-stop-label">${escapeHtml(stay.day_label)}</span>
+      </button>`;
+    })
+        .join("");
+    const buses = hasDriver
+        ? busPoints
+            .map((p, i) => `
+      <button type="button" class="stay-map-bus" style="left:${p.x.toFixed(1)}px;top:${p.y.toFixed(1)}px" data-bus="${i}" aria-label="Driver contact for the journey">
+        <span class="stay-map-bus-icon" aria-hidden="true">🚌</span>
+      </button>`)
+            .join("")
+        : "";
+    return `
+    <div class="stay-map-canvas" style="width:${width}px;height:${height}px">
+      <svg class="stay-map-road" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">
+        <path d="${pathD}" fill="none" stroke="rgba(30, 20, 8, 0.55)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="${pathD}" fill="none" stroke="#fff3d1" stroke-width="4" stroke-dasharray="10 8" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      ${homes}
+      ${buses}
+    </div>`;
+}
+function openStayMapModal(destLabel, stays, driverName, driverPhone) {
+    document.getElementById("stayMapModal")?.remove();
+    const hasDriver = Boolean(driverPhone);
+    const wrap = document.createElement("div");
+    wrap.id = "stayMapModal";
+    wrap.className = "wb-modal";
+    wrap.innerHTML = `
+    <div class="wb-modal-card wb-modal-card--wide wb-modal-card--tall stay-map-shell">
+      <div class="wb-modal-head">
+        <h3>The road to ${escapeHtml(destLabel)}</h3>
+        <button type="button" class="wb-modal-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="wb-modal-body-scroll">
+        <p class="stay-map-hint">Tap a 🏠 home for its stay details${hasDriver ? ", or the 🚌 bus for your driver" : ""}.</p>
+        <div class="stay-map-scroll"></div>
+        <div id="stayMapDetail" class="stay-map-detail" aria-live="polite">
+          <p class="stay-map-detail-empty">Tap a stop on the map to see its details here.</p>
+        </div>
+      </div>
+    </div>`;
+    document.body.appendChild(wrap);
+    const mapEl = wrap.querySelector(".stay-map-scroll");
+    const detailEl = wrap.querySelector("#stayMapDetail");
+    let active = "";
+    const select = (key) => {
+        active = key;
+        mapEl.querySelectorAll("[data-stop], [data-bus]").forEach((b) => b.classList.remove("is-active"));
+        if (key.startsWith("bus")) {
+            mapEl.querySelector(`[data-bus="${key.slice(3)}"]`)?.classList.add("is-active");
+            detailEl.innerHTML = driverDetailCardHtml(driverName, driverPhone);
+        }
+        else {
+            const stay = stays[Number(key)];
+            if (!stay)
+                return;
+            mapEl.querySelector(`[data-stop="${key}"]`)?.classList.add("is-active");
+            detailEl.innerHTML = stayDetailCardHtml(stay);
+        }
+    };
+    let lastWidth = -1;
+    const render = () => {
+        const width = Math.floor(mapEl.clientWidth - 20);
+        if (width <= 0 || width === lastWidth)
+            return;
+        lastWidth = width;
+        mapEl.innerHTML = stayMapCanvasHtml(stays, hasDriver, width);
+        if (active) {
+            const el = active.startsWith("bus")
+                ? mapEl.querySelector(`[data-bus="${active.slice(3)}"]`)
+                : mapEl.querySelector(`[data-stop="${active}"]`);
+            el?.classList.add("is-active");
+        }
+    };
+    mapEl.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-stop], [data-bus]");
+        if (!btn)
+            return;
+        const bus = btn.getAttribute("data-bus");
+        select(bus !== null ? `bus${bus}` : String(btn.getAttribute("data-stop")));
+    });
+    render();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => render()) : null;
+    ro?.observe(mapEl);
+    const onResize = () => render();
+    if (!ro)
+        window.addEventListener("resize", onResize);
+    const close = () => {
+        ro?.disconnect();
+        window.removeEventListener("resize", onResize);
+        wrap.remove();
+    };
+    wrap.querySelector(".wb-modal-close")?.addEventListener("click", close);
+    wrap.addEventListener("click", (e) => {
+        if (e.target === wrap)
+            close();
+    });
+    // Exactly one thing to tap — skip straight to its details.
+    if (stays.length === 1 && !hasDriver)
+        select("0");
+    else if (stays.length === 0 && hasDriver)
+        select("bus0");
 }
 function openAddMembersModal(booking) {
     if (!userCanAddMembers(booking)) {

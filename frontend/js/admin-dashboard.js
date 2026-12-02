@@ -300,6 +300,7 @@ function renderTripManageList(trips) {
         const hasItin = Boolean((trip.itineraryHtml || "").trim().length);
         const pub = trip.published !== false;
         const full = trip.tripFull === true;
+        const stayCount = Array.isArray(trip.stays) ? trip.stays.length : 0;
         const styleLabel = tripStyleLabel(trip.tripStyle);
         return `
     <div class="trip-manage-row" data-trip-row="${id}">
@@ -311,11 +312,13 @@ function renderTripManageList(trips) {
           <span class="badge-itin ${hasItin ? "badge-itin--yes" : "badge-itin--no"}">${hasItin ? "PDF itinerary" : "No itinerary"}</span>
           <span class="badge-itin ${pub ? "badge-pub--yes" : "badge-pub--no"}">${pub ? "Published" : "Hidden"}</span>
           ${full ? '<span class="badge-itin badge-full--yes">Trip Full</span>' : ""}
+          <span class="badge-itin ${stayCount ? "badge-itin--yes" : "badge-itin--no"}">${stayCount ? `${stayCount} stay${stayCount === 1 ? "" : "s"}` : "No stays"}</span>
         </span>
       </div>
       <div class="trip-manage-actions">
         <button type="button" class="btn-second" data-toggle-full="${id}">${full ? "Mark not full" : "Mark full"}</button>
         <button type="button" class="btn-second" data-edit-trip="${id}">Edit</button>
+        <button type="button" class="btn-second" data-manage-stays="${id}">Stays</button>
         <label class="btn-second btn-file-label">
           PDF
           <input type="file" accept="application/pdf,.pdf" class="trip-itin-file" data-upload-itin="${id}" />
@@ -414,6 +417,122 @@ function openEditTripModal(trip) {
         }
         catch (err) {
             adminAlert(err instanceof Error ? err.message : "Save failed");
+        }
+        finally {
+            saveBtn.disabled = false;
+        }
+    });
+}
+async function putTripStays(tripId, stays, driverName, driverPhone) {
+    const response = await fetch(`${API_BASE_URL}/admin/trips/${encodeURIComponent(tripId)}/stays`, {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({ stays, driver_name: driverName || null, driver_phone: driverPhone || null }),
+    });
+    if (!response.ok)
+        throw new Error(await parseError(response));
+}
+function stayRowHtml(stay) {
+    const v = (s) => escapeHtml(s || "");
+    return `
+    <div class="stay-row" data-stay-row>
+      <button type="button" class="stay-row-remove" data-remove-stay aria-label="Remove this stop">&times;</button>
+      <div class="stay-row-grid">
+        <label>Day<input type="text" data-stay-field="day_label" placeholder="Day 1" value="${v(stay?.day_label)}" required /></label>
+        <label>Stay name<input type="text" data-stay-field="stay_name" placeholder="Snow Valley Homestay" value="${v(stay?.stay_name)}" required /></label>
+        <label>Place <span class="atf-opt">optional</span><input type="text" data-stay-field="location" placeholder="Jibhi" value="${v(stay?.location)}" /></label>
+        <label>Owner name <span class="atf-opt">optional</span><input type="text" data-stay-field="owner_name" placeholder="Ramesh" value="${v(stay?.owner_name)}" /></label>
+        <label>Owner phone<input type="tel" data-stay-field="owner_phone" placeholder="98765 43210" value="${v(stay?.owner_phone)}" required /></label>
+      </div>
+    </div>`;
+}
+function openManageStaysModal(trip) {
+    document.getElementById("tripStaysModal")?.remove();
+    const id = String(trip._id);
+    const stays = Array.isArray(trip.stays) ? trip.stays : [];
+    const wrap = document.createElement("div");
+    wrap.id = "tripStaysModal";
+    wrap.className = "admin-modal-overlay";
+    wrap.innerHTML = `
+    <div class="admin-modal admin-modal--wide" role="dialog" aria-modal="true">
+      <h3>Stays &amp; contacts — ${escapeHtml(trip.title)}</h3>
+      <p class="form-hint">Travelers only see this after their booking is paid.</p>
+      <div class="stay-driver-box">
+        <h4>Driver — fixed for the whole journey</h4>
+        <div class="stay-row-grid">
+          <label>Driver name <span class="atf-opt">optional</span><input type="text" id="tripDriverName" placeholder="Suresh" value="${escapeHtml(trip.driverName || "")}" /></label>
+          <label>Driver phone <span class="atf-opt">optional</span><input type="tel" id="tripDriverPhone" placeholder="98765 11111" value="${escapeHtml(trip.driverPhone || "")}" /></label>
+        </div>
+      </div>
+      <h4>Stops</h4>
+      <div id="tripStaysList">${stays.length ? stays.map((s) => stayRowHtml(s)).join("") : stayRowHtml()}</div>
+      <button type="button" class="btn-second" id="tripStaysAdd">+ Add a stop</button>
+      <div class="admin-modal-actions">
+        <button type="button" class="btn-cancel" id="tripStaysCancel">Cancel</button>
+        <button type="button" class="form-submit" id="tripStaysSave">Save stays</button>
+      </div>
+    </div>`;
+    document.body.appendChild(wrap);
+    const list = wrap.querySelector("#tripStaysList");
+    const wireRemove = (row) => {
+        row.querySelector("[data-remove-stay]")?.addEventListener("click", () => {
+            if (list.querySelectorAll("[data-stay-row]").length <= 1) {
+                row.querySelectorAll("input").forEach((inp) => (inp.value = ""));
+                return;
+            }
+            row.remove();
+        });
+    };
+    list.querySelectorAll("[data-stay-row]").forEach(wireRemove);
+    wrap.querySelector("#tripStaysAdd")?.addEventListener("click", () => {
+        const div = document.createElement("div");
+        div.innerHTML = stayRowHtml();
+        const row = div.firstElementChild;
+        list.appendChild(row);
+        wireRemove(row);
+        row.querySelector("input")?.focus();
+    });
+    const close = () => wrap.remove();
+    wrap.querySelector("#tripStaysCancel")?.addEventListener("click", close);
+    wrap.addEventListener("click", (e) => {
+        if (e.target === wrap)
+            close();
+    });
+    wrap.querySelector("#tripStaysSave")?.addEventListener("click", async () => {
+        const rows = Array.from(list.querySelectorAll("[data-stay-row]"));
+        const collected = [];
+        for (const row of rows) {
+            const get = (field) => (row.querySelector(`[data-stay-field="${field}"]`)?.value || "").trim();
+            const day_label = get("day_label");
+            const stay_name = get("stay_name");
+            const owner_phone = get("owner_phone");
+            if (!day_label && !stay_name && !owner_phone)
+                continue; // skip a fully blank row
+            if (!day_label || !stay_name || !owner_phone) {
+                adminAlert("Each stop needs a day, a stay name, and the owner's phone number.");
+                return;
+            }
+            const entry = { day_label, stay_name, owner_phone };
+            const location = get("location");
+            const ownerName = get("owner_name");
+            if (location)
+                entry.location = location;
+            if (ownerName)
+                entry.owner_name = ownerName;
+            collected.push(entry);
+        }
+        const driverName = wrap.querySelector("#tripDriverName").value.trim();
+        const driverPhone = wrap.querySelector("#tripDriverPhone").value.trim();
+        const saveBtn = wrap.querySelector("#tripStaysSave");
+        saveBtn.disabled = true;
+        try {
+            await putTripStays(id, collected, driverName, driverPhone);
+            close();
+            await loadTripManageList(lastTripManageSearch);
+            showToast("Stays saved.", "success");
+        }
+        catch (err) {
+            adminAlert(err instanceof Error ? err.message : "Could not save stays");
         }
         finally {
             saveBtn.disabled = false;
@@ -951,6 +1070,16 @@ document.getElementById("tripManageList")?.addEventListener("click", async (e) =
             const trip = lastTripManageRows.find((x) => String(x._id) === editId);
             if (trip)
                 openEditTripModal(trip);
+        }
+        return;
+    }
+    const staysBtn = target.closest("[data-manage-stays]");
+    if (staysBtn) {
+        const staysId = staysBtn.getAttribute("data-manage-stays");
+        if (staysId) {
+            const trip = lastTripManageRows.find((x) => String(x._id) === staysId);
+            if (trip)
+                openManageStaysModal(trip);
         }
         return;
     }

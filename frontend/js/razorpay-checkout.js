@@ -149,6 +149,13 @@ function paymentRefBody(ref) {
         return { pending_token: pending, payment_kind: kind };
     return { booking_id: bookingId, payment_kind: kind };
 }
+function paymentFetchHeaders(ref) {
+    const headers = { "Content-Type": "application/json" };
+    const token = (ref.authToken || "").trim();
+    if (token)
+        headers.Authorization = `Bearer ${token}`;
+    return headers;
+}
 export async function payAdvanceForBooking(ref, contact, hooks) {
     const pendingToken = (ref.pendingToken || "").trim();
     const bookingId = (ref.bookingId || "").trim();
@@ -162,7 +169,7 @@ export async function payAdvanceForBooking(ref, contact, hooks) {
     payLog("info", "checkout.js loaded", { hasRazorpay: !!window.Razorpay });
     const orderRes = await fetch(`${API_BASE_URL}/create-order`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: paymentFetchHeaders(ref),
         body: JSON.stringify(paymentRefBody(ref)),
     });
     if (!orderRes.ok) {
@@ -220,7 +227,7 @@ export async function payAdvanceForBooking(ref, contact, hooks) {
             });
             const verifyRes = await fetch(`${API_BASE_URL}/verify-payment`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: paymentFetchHeaders(ref),
                 body: JSON.stringify({
                     ...paymentRefBody(ref),
                     razorpay_order_id: response.razorpay_order_id,
@@ -242,9 +249,11 @@ export async function payAdvanceForBooking(ref, contact, hooks) {
             amount: amountPaise,
             currency,
             name: "Wonder Baboon",
-            description: order.payment_kind === "full"
-                ? "Full trip payment"
-                : `${order.advance_percent}% trip advance`,
+            description: order.payment_kind === "balance"
+                ? "Remaining balance payment"
+                : order.payment_kind === "full"
+                    ? "Full trip payment"
+                    : `${order.advance_percent}% trip advance`,
             order_id: order.order_id,
             prefill: {
                 name: contact.name || "",
@@ -369,5 +378,30 @@ export async function completeBookingWithOptionalRazorpay(saved, contact, tripTi
     return {
         paidAdvance: true,
         message: `Your seat is confirmed. Advance of ₹${paid.toLocaleString("en-IN")}${gstNote} received for ${tripTitle}. Balance due: ₹${balance.toLocaleString("en-IN")} before the trip. ${advanceRefundPolicyText(refundDays)}`,
+    };
+}
+/**
+ * Pay the remaining balance on an already advance_paid booking, from the logged-in user's
+ * dashboard. Any traveler on the booking (lead or added companion) can use this — the server
+ * checks the JWT against the booking's lead + travelerContacts before creating an order.
+ */
+export async function payRemainingBalance(bookingId, authToken, contact, tripTitle, hooks) {
+    const result = await payAdvanceForBooking({ bookingId, paymentKind: "balance", authToken }, contact, hooks);
+    const gst = Number(result.gst_inr ?? 0);
+    const gstNote = gst > 0 ? ` (incl. ₹${gst.toLocaleString("en-IN")} GST, GSTIN ${result.gstin || ""})` : "";
+    const total = Number(result.package_total_inr ?? 0);
+    document.getElementById("wbPayAlertModal")?.remove();
+    if (result.payment === "paid") {
+        return {
+            paid: true,
+            payment: "paid",
+            message: `Payment complete — ${tripTitle} is now fully paid${total ? ` (₹${total.toLocaleString("en-IN")}${gstNote})` : ""}.`,
+        };
+    }
+    const balance = Number(result.balance_due_inr ?? 0);
+    return {
+        paid: true,
+        payment: result.payment || "advance_paid",
+        message: `Payment received for ${tripTitle}. Balance due: ₹${balance.toLocaleString("en-IN")}.`,
     };
 }
