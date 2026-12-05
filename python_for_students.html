@@ -1,0 +1,1062 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Learn Python from Scratch – Student Course</title>
+<style>
+  :root{
+    --bg:#f7f8fb; --panel:#ffffff; --text:#1d2433; --muted:#5b6476; --accent:#3366ff;
+    --accent-soft:#e8eeff; --code-bg:#0f172a; --code-text:#e2e8f0; --border:#e3e7ef;
+    --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+  }
+  body.dark{
+    --bg:#0b1020; --panel:#121a2e; --text:#e5e9f2; --muted:#9aa4b8; --accent:#7aa2ff;
+    --accent-soft:#1b2747; --code-bg:#060a16; --border:#24304d;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.65}
+  header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--border)}
+  header h1{font-size:1.15rem;margin:0;flex:1}
+  header h1 span{color:var(--accent)}
+  .progress-wrap{flex:0 0 200px;height:8px;background:var(--accent-soft);border-radius:99px;overflow:hidden}
+  .progress-bar{height:100%;width:0;background:var(--accent);transition:width .3s}
+  #progressText{font-size:.85rem;color:var(--muted);min-width:70px}
+  button{font:inherit;cursor:pointer}
+  .btn{border:1px solid var(--border);background:var(--panel);color:var(--text);padding:6px 12px;border-radius:8px}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  #menuBtn{display:none}
+  .layout{display:flex}
+  nav{position:sticky;top:57px;height:calc(100vh - 57px);overflow-y:auto;width:270px;flex-shrink:0;padding:16px 10px;border-right:1px solid var(--border);background:var(--panel)}
+  nav .group{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:16px 10px 6px}
+  nav a{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;color:var(--text);text-decoration:none;font-size:.93rem}
+  nav a:hover{background:var(--accent-soft)}
+  nav a.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  nav a .tick{margin-left:auto;color:var(--ok);font-size:.85rem;visibility:hidden}
+  nav a.done .tick{visibility:visible}
+  main{flex:1;min-width:0;max-width:900px;margin:0 auto;padding:28px 32px 120px}
+  section.lesson{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:26px 30px;margin-bottom:28px;scroll-margin-top:75px}
+  section.lesson h2{margin-top:0;display:flex;align-items:center;gap:10px}
+  .num{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:#fff;font-size:.9rem;flex-shrink:0}
+  h3{margin-top:26px}
+  code{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+  p code,li code,td code{background:var(--accent-soft);padding:1px 6px;border-radius:5px}
+  .code-block{position:relative;margin:14px 0}
+  .code-block pre{margin:0;background:var(--code-bg);color:var(--code-text);padding:16px 18px;border-radius:10px;overflow-x:auto;font-size:.9rem;line-height:1.55}
+  .code-block .tools{position:absolute;top:8px;right:8px;display:flex;gap:6px}
+  .code-block .tools button{background:#1e293b;color:#cbd5e1;border:1px solid #334155;padding:3px 10px;border-radius:6px;font-size:.78rem}
+  .code-block .tools button:hover{background:#334155}
+  .code-block .tools .run{background:#166534;border-color:#15803d;color:#dcfce7}
+  .output{display:none;background:#020617;color:#a7f3d0;border-radius:0 0 10px 10px;margin-top:-6px;padding:12px 18px;font-family:ui-monospace,Menlo,monospace;font-size:.85rem;white-space:pre-wrap;border-top:1px dashed #334155}
+  .output.err{color:#fca5a5}
+  .kw{color:#c084fc}.str{color:#86efac}.com{color:#64748b;font-style:italic}.num-l{color:#fdba74}.fn{color:#7dd3fc}.bi{color:#fcd34d}
+  .note,.tip,.warn{border-left:4px solid var(--accent);background:var(--accent-soft);padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0}
+  .tip{border-color:var(--ok)}
+  .warn{border-color:var(--warn)}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:.93rem}
+  th,td{border:1px solid var(--border);padding:8px 10px;text-align:left}
+  th{background:var(--accent-soft)}
+  details.exercise{border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin:12px 0}
+  details.exercise summary{cursor:pointer;font-weight:600}
+  .quiz{border:1px dashed var(--border);border-radius:10px;padding:14px 16px;margin-top:20px}
+  .quiz .q{font-weight:600;margin-bottom:8px}
+  .quiz label{display:block;padding:6px 10px;border-radius:8px;cursor:pointer}
+  .quiz label:hover{background:var(--accent-soft)}
+  .quiz label.correct{background:#dcfce7;color:#14532d}
+  .quiz label.wrong{background:#fee2e2;color:#7f1d1d}
+  .quiz .fb{margin-top:6px;font-size:.9rem}
+  .lesson-foot{display:flex;justify-content:space-between;align-items:center;margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}
+  .playground textarea{width:100%;min-height:220px;background:var(--code-bg);color:var(--code-text);border:none;border-radius:10px;padding:16px;font-family:ui-monospace,Menlo,monospace;font-size:.9rem;resize:vertical}
+  #pyStatus{font-size:.85rem;color:var(--muted)}
+  @media (max-width:860px){
+    #menuBtn{display:inline-block}
+    nav{position:fixed;left:-290px;top:57px;z-index:30;transition:left .25s;box-shadow:0 10px 30px rgba(0,0,0,.2)}
+    nav.open{left:0}
+    main{padding:18px 12px 100px}
+    section.lesson{padding:20px 16px}
+    .progress-wrap{display:none}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <button class="btn" id="menuBtn" aria-label="Menu">☰</button>
+  <h1>🐍 Learn <span>Python</span> from Scratch</h1>
+  <div class="progress-wrap"><div class="progress-bar" id="progressBar"></div></div>
+  <span id="progressText">0% done</span>
+  <button class="btn" id="themeBtn" title="Toggle dark mode">🌙</button>
+</header>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+
+<main>
+
+<!-- ===================== 1 ===================== -->
+<section class="lesson" id="intro" data-group="Getting Started" data-title="What is Python?">
+<h2><span class="num">1</span> What is Python?</h2>
+<p>Python is a <strong>programming language</strong> – a way to give instructions to a computer. It is famous for being <strong>easy to read</strong>, almost like English, which makes it perfect for beginners.</p>
+<h3>Where is Python used?</h3>
+<ul>
+  <li>🌐 Websites and web apps (Instagram, YouTube backends)</li>
+  <li>🤖 Artificial Intelligence and Machine Learning</li>
+  <li>📊 Data analysis and science</li>
+  <li>🎮 Games and automation scripts</li>
+  <li>🔧 Automating boring tasks (renaming files, sending emails)</li>
+</ul>
+<h3>Why learn Python first?</h3>
+<p>Compare printing a message in Java vs Python:</p>
+<div class="code-block" data-norun><pre><code>// Java
+public class Main {
+    public static void main(String[] args) {
+        System.out.println("Hello");
+    }
+}</code></pre></div>
+<div class="code-block"><pre><code>print("Hello")</code></pre></div>
+<p>Same result – Python needs just one line! 🎉</p>
+<div class="tip">💡 Every code box with a <b>▶ Run</b> button can be run right here in your browser. Try it!</div>
+<div class="quiz" data-answer="1">
+  <div class="q">Q: Why is Python good for beginners?</div>
+  <label><input type="radio" name="q1"> It is the fastest language</label>
+  <label><input type="radio" name="q1"> Its code is simple and easy to read</label>
+  <label><input type="radio" name="q1"> It only works on Windows</label>
+  <div class="fb"></div>
+</div>
+</section>
+
+<!-- ===================== 2 ===================== -->
+<section class="lesson" id="setup" data-group="Getting Started" data-title="Installing Python">
+<h2><span class="num">2</span> Installing Python</h2>
+<ol>
+  <li>Go to <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">python.org/downloads</a> and download the latest version.</li>
+  <li><strong>Windows:</strong> While installing, tick ✅ <code>Add Python to PATH</code>.</li>
+  <li><strong>Mac/Linux:</strong> Python may already be installed. Open Terminal and type <code>python3 --version</code>.</li>
+  <li>Install a code editor such as <strong>VS Code</strong> (with the Python extension) or <strong>Thonny</strong> (great for beginners).</li>
+</ol>
+<h3>Check it works</h3>
+<div class="code-block" data-norun><pre><code>python --version      <span class="com"># Windows</span>
+python3 --version     <span class="com"># Mac / Linux</span></code></pre></div>
+<h3>Two ways to run Python</h3>
+<table>
+  <tr><th>Mode</th><th>How</th><th>Best for</th></tr>
+  <tr><td>Interactive (REPL)</td><td>Type <code>python</code> in terminal, you will see <code>&gt;&gt;&gt;</code></td><td>Quick testing</td></tr>
+  <tr><td>Script file</td><td>Save code in <code>hello.py</code>, run <code>python hello.py</code></td><td>Real programs</td></tr>
+</table>
+<div class="note">📝 No installation yet? No problem – use the <a href="#playground">Playground</a> at the bottom of this page.</div>
+</section>
+
+<!-- ===================== 3 ===================== -->
+<section class="lesson" id="hello" data-group="Getting Started" data-title="Your First Program">
+<h2><span class="num">3</span> Your First Program</h2>
+<p>The <code>print()</code> function shows text on the screen.</p>
+<div class="code-block"><pre><code>print("Hello, World!")
+print("My name is Python")
+print(10 + 5)</code></pre></div>
+<h3>Comments</h3>
+<p>Comments are notes for humans. Python ignores anything after <code>#</code>.</p>
+<div class="code-block"><pre><code><span class="com"># This is a comment</span>
+print("Comments are ignored")  <span class="com"># this too</span>
+
+"""
+This is a multi-line
+comment (docstring)
+"""</code></pre></div>
+<h3>print() tricks</h3>
+<div class="code-block"><pre><code>print("Apple", "Banana", "Mango")          <span class="com"># separated by spaces</span>
+print("A", "B", "C", sep="-")              <span class="com"># custom separator</span>
+print("Same line ", end="")
+print("continues here")
+print("Line 1\nLine 2")                     <span class="com"># \n = new line</span></code></pre></div>
+<div class="warn">⚠️ Python is <strong>case-sensitive</strong>: <code>print</code> works but <code>Print</code> gives an error.</div>
+<details class="exercise"><summary>🏋️ Exercise: Print your name, age and city on 3 separate lines</summary>
+<div class="code-block"><pre><code>print("Name: Riya")
+print("Age: 14")
+print("City: Delhi")</code></pre></div></details>
+</section>
+
+<!-- ===================== 4 ===================== -->
+<section class="lesson" id="variables" data-group="Basics" data-title="Variables">
+<h2><span class="num">4</span> Variables</h2>
+<p>A variable is a <strong>labelled box</strong> that stores a value. You create it using <code>=</code>.</p>
+<div class="code-block"><pre><code>name = "Aman"
+age = 15
+height = 5.6
+
+print(name)
+print(age)
+print("Height is", height)</code></pre></div>
+<h3>Changing a variable</h3>
+<div class="code-block"><pre><code>score = 10
+print(score)
+score = 25          <span class="com"># old value is replaced</span>
+print(score)
+score = score + 5   <span class="com"># use old value to make new</span>
+print(score)</code></pre></div>
+<h3>Rules for naming variables</h3>
+<table>
+  <tr><th>✅ Allowed</th><th>❌ Not allowed</th></tr>
+  <tr><td><code>my_name</code></td><td><code>my name</code> (space)</td></tr>
+  <tr><td><code>score2</code></td><td><code>2score</code> (starts with number)</td></tr>
+  <tr><td><code>_total</code></td><td><code>total-marks</code> (hyphen)</td></tr>
+  <tr><td><code>studentAge</code></td><td><code>class</code> (reserved keyword)</td></tr>
+</table>
+<h3>Multiple assignment</h3>
+<div class="code-block"><pre><code>a, b, c = 1, 2, 3
+x = y = 0
+print(a, b, c, x, y)
+
+<span class="com"># swap two values</span>
+a, b = b, a
+print(a, b)</code></pre></div>
+<div class="quiz" data-answer="2">
+  <div class="q">Q: Which is a valid variable name?</div>
+  <label><input type="radio" name="q4"> 1st_place</label>
+  <label><input type="radio" name="q4"> first place</label>
+  <label><input type="radio" name="q4"> first_place</label>
+  <div class="fb"></div>
+</div>
+</section>
+
+<!-- ===================== 5 ===================== -->
+<section class="lesson" id="datatypes" data-group="Basics" data-title="Data Types">
+<h2><span class="num">5</span> Data Types</h2>
+<table>
+  <tr><th>Type</th><th>Meaning</th><th>Example</th></tr>
+  <tr><td><code>int</code></td><td>Whole numbers</td><td><code>10, -3, 0</code></td></tr>
+  <tr><td><code>float</code></td><td>Decimal numbers</td><td><code>3.14, -0.5</code></td></tr>
+  <tr><td><code>str</code></td><td>Text (in quotes)</td><td><code>"hello", 'A'</code></td></tr>
+  <tr><td><code>bool</code></td><td>True or False</td><td><code>True, False</code></td></tr>
+  <tr><td><code>NoneType</code></td><td>Nothing / empty</td><td><code>None</code></td></tr>
+</table>
+<p>Use <code>type()</code> to check the type of any value:</p>
+<div class="code-block"><pre><code>print(type(42))
+print(type(3.14))
+print(type("Python"))
+print(type(True))
+print(type(None))</code></pre></div>
+<h3>Type conversion (casting)</h3>
+<div class="code-block"><pre><code>a = "100"
+b = int(a)          <span class="com"># string -> int</span>
+print(b + 50)
+
+c = float("2.5")    <span class="com"># string -> float</span>
+print(c * 2)
+
+d = str(99)         <span class="com"># int -> string</span>
+print(d + " balloons")
+
+print(int(7.9))     <span class="com"># float -> int (cuts decimal)</span>
+print(bool(0), bool(5), bool(""))</code></pre></div>
+<div class="warn">⚠️ <code>"5" + 5</code> gives an error. You cannot add text and numbers directly – convert first!</div>
+</section>
+
+<!-- ===================== 6 ===================== -->
+<section class="lesson" id="operators" data-group="Basics" data-title="Operators">
+<h2><span class="num">6</span> Operators</h2>
+<h3>Arithmetic</h3>
+<table>
+  <tr><th>Operator</th><th>Name</th><th>Example</th><th>Result</th></tr>
+  <tr><td><code>+</code></td><td>Add</td><td><code>7 + 2</code></td><td>9</td></tr>
+  <tr><td><code>-</code></td><td>Subtract</td><td><code>7 - 2</code></td><td>5</td></tr>
+  <tr><td><code>*</code></td><td>Multiply</td><td><code>7 * 2</code></td><td>14</td></tr>
+  <tr><td><code>/</code></td><td>Divide</td><td><code>7 / 2</code></td><td>3.5</td></tr>
+  <tr><td><code>//</code></td><td>Floor divide</td><td><code>7 // 2</code></td><td>3</td></tr>
+  <tr><td><code>%</code></td><td>Remainder</td><td><code>7 % 2</code></td><td>1</td></tr>
+  <tr><td><code>**</code></td><td>Power</td><td><code>7 ** 2</code></td><td>49</td></tr>
+</table>
+<div class="code-block"><pre><code>a, b = 17, 5
+print(a + b, a - b, a * b)
+print(a / b, a // b, a % b, a ** 2)</code></pre></div>
+<h3>Comparison (result is True/False)</h3>
+<div class="code-block"><pre><code>x = 10
+print(x == 10)   <span class="com"># equal</span>
+print(x != 5)    <span class="com"># not equal</span>
+print(x > 3, x < 3, x >= 10, x <= 9)</code></pre></div>
+<h3>Logical</h3>
+<div class="code-block"><pre><code>age = 16
+has_ticket = True
+print(age >= 13 and has_ticket)   <span class="com"># both must be True</span>
+print(age < 10 or has_ticket)     <span class="com"># at least one True</span>
+print(not has_ticket)             <span class="com"># reverse</span></code></pre></div>
+<h3>Assignment shortcuts</h3>
+<div class="code-block"><pre><code>n = 10
+n += 5   <span class="com"># n = n + 5</span>
+n -= 2   <span class="com"># n = n - 2</span>
+n *= 3   <span class="com"># n = n * 3</span>
+print(n)</code></pre></div>
+<div class="quiz" data-answer="0">
+  <div class="q">Q: What is the output of <code>print(10 % 3)</code>?</div>
+  <label><input type="radio" name="q6"> 1</label>
+  <label><input type="radio" name="q6"> 3</label>
+  <label><input type="radio" name="q6"> 3.33</label>
+  <div class="fb"></div>
+</div>
+</section>
+
+<!-- ===================== 7 ===================== -->
+<section class="lesson" id="input" data-group="Basics" data-title="Taking Input">
+<h2><span class="num">7</span> Taking User Input</h2>
+<p><code>input()</code> asks the user to type something. It <strong>always returns a string</strong>.</p>
+<div class="code-block"><pre><code>name = input("What is your name? ")
+print("Hello", name)
+
+age = int(input("Enter your age: "))   <span class="com"># convert to int</span>
+print("Next year you will be", age + 1)</code></pre></div>
+<h3>f-strings – the best way to mix text and variables</h3>
+<div class="code-block"><pre><code>name = "Sara"
+marks = 92.456
+print(f"{name} scored {marks} marks")
+print(f"Rounded: {marks:.1f}")
+print(f"2 + 3 = {2 + 3}")</code></pre></div>
+<details class="exercise"><summary>🏋️ Exercise: Ask for length and width, print the area of a rectangle</summary>
+<div class="code-block"><pre><code>length = float(input("Length: "))
+width = float(input("Width: "))
+area = length * width
+print(f"Area = {area}")</code></pre></div></details>
+</section>
+
+<!-- ===================== 8 ===================== -->
+<section class="lesson" id="strings" data-group="Basics" data-title="Strings">
+<h2><span class="num">8</span> Working with Strings</h2>
+<h3>Indexing and slicing</h3>
+<p>Each character has a position (index) starting from <strong>0</strong>.</p>
+<table>
+  <tr><th>P</th><th>Y</th><th>T</th><th>H</th><th>O</th><th>N</th></tr>
+  <tr><td>0</td><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td></tr>
+  <tr><td>-6</td><td>-5</td><td>-4</td><td>-3</td><td>-2</td><td>-1</td></tr>
+</table>
+<div class="code-block"><pre><code>word = "PYTHON"
+print(word[0])      <span class="com"># P</span>
+print(word[-1])     <span class="com"># N</span>
+print(word[0:3])    <span class="com"># PYT  (end not included)</span>
+print(word[2:])     <span class="com"># THON</span>
+print(word[::-1])   <span class="com"># NOHTYP (reverse)</span>
+print(len(word))    <span class="com"># 6</span></code></pre></div>
+<h3>Useful string methods</h3>
+<div class="code-block"><pre><code>s = "  Hello Python World  "
+print(s.upper())
+print(s.lower())
+print(s.strip())                  <span class="com"># remove spaces at ends</span>
+print(s.replace("World", "Class"))
+print(s.split())                  <span class="com"># break into list</span>
+print("Python" in s)              <span class="com"># check if present</span>
+print(s.count("o"))
+print("-".join(["a", "b", "c"]))</code></pre></div>
+<h3>Joining and repeating</h3>
+<div class="code-block"><pre><code>first = "Good"
+second = "Morning"
+print(first + " " + second)
+print("Ha" * 3)</code></pre></div>
+<div class="note">📝 Strings are <strong>immutable</strong> – you cannot change a character directly. <code>word[0] = "J"</code> is an error. Create a new string instead.</div>
+</section>
+
+<!-- ===================== 9 ===================== -->
+<section class="lesson" id="ifelse" data-group="Control Flow" data-title="If / Else">
+<h2><span class="num">9</span> Decisions: if, elif, else</h2>
+<p>Programs can make decisions. <strong>Indentation (4 spaces)</strong> tells Python which code belongs inside the block.</p>
+<div class="code-block"><pre><code>marks = 78
+
+if marks >= 90:
+    print("Grade A")
+elif marks >= 75:
+    print("Grade B")
+elif marks >= 50:
+    print("Grade C")
+else:
+    print("Fail")</code></pre></div>
+<h3>Nested if</h3>
+<div class="code-block"><pre><code>age = 20
+has_id = True
+
+if age >= 18:
+    if has_id:
+        print("You can vote")
+    else:
+        print("Bring your ID")
+else:
+    print("Too young to vote")</code></pre></div>
+<h3>One-line if (ternary)</h3>
+<div class="code-block"><pre><code>n = 7
+result = "Even" if n % 2 == 0 else "Odd"
+print(result)</code></pre></div>
+<div class="warn">⚠️ Don't forget the colon <code>:</code> at the end of <code>if</code>, <code>elif</code> and <code>else</code> lines!</div>
+<details class="exercise"><summary>🏋️ Exercise: Check if a number is positive, negative or zero</summary>
+<div class="code-block"><pre><code>num = -4
+if num > 0:
+    print("Positive")
+elif num < 0:
+    print("Negative")
+else:
+    print("Zero")</code></pre></div></details>
+<div class="quiz" data-answer="1">
+  <div class="q">Q: What does Python use to define a block of code?</div>
+  <label><input type="radio" name="q9"> Curly braces { }</label>
+  <label><input type="radio" name="q9"> Indentation (spaces)</label>
+  <label><input type="radio" name="q9"> Semicolons ;</label>
+  <div class="fb"></div>
+</div>
+</section>
+
+<!-- ===================== 10 ===================== -->
+<section class="lesson" id="loops" data-group="Control Flow" data-title="Loops">
+<h2><span class="num">10</span> Loops: for and while</h2>
+<h3>for loop – repeat a fixed number of times</h3>
+<div class="code-block"><pre><code>for i in range(5):        <span class="com"># 0,1,2,3,4</span>
+    print("Count:", i)
+
+for i in range(1, 11, 2): <span class="com"># start, stop, step</span>
+    print(i, end=" ")</code></pre></div>
+<h3>Loop over a string or list</h3>
+<div class="code-block"><pre><code>for letter in "CODE":
+    print(letter)
+
+fruits = ["apple", "banana", "cherry"]
+for fruit in fruits:
+    print("I like", fruit)</code></pre></div>
+<h3>while loop – repeat while a condition is True</h3>
+<div class="code-block"><pre><code>count = 1
+while count <= 5:
+    print("Step", count)
+    count += 1
+print("Done!")</code></pre></div>
+<h3>break and continue</h3>
+<div class="code-block"><pre><code>for n in range(1, 11):
+    if n == 4:
+        continue      <span class="com"># skip 4</span>
+    if n == 8:
+        break         <span class="com"># stop the loop at 8</span>
+    print(n)</code></pre></div>
+<h3>Multiplication table</h3>
+<div class="code-block"><pre><code>num = 7
+for i in range(1, 11):
+    print(f"{num} x {i} = {num * i}")</code></pre></div>
+<div class="warn">⚠️ A <code>while</code> loop whose condition never becomes False runs forever (infinite loop). Always update the variable!</div>
+<details class="exercise"><summary>🏋️ Exercise: Print the sum of numbers from 1 to 100</summary>
+<div class="code-block"><pre><code>total = 0
+for i in range(1, 101):
+    total += i
+print("Sum =", total)</code></pre></div></details>
+<details class="exercise"><summary>🏋️ Exercise: Print a star triangle</summary>
+<div class="code-block"><pre><code>for i in range(1, 6):
+    print("*" * i)</code></pre></div></details>
+</section>
+
+<!-- ===================== 11 ===================== -->
+<section class="lesson" id="lists" data-group="Data Structures" data-title="Lists">
+<h2><span class="num">11</span> Lists</h2>
+<p>A list stores <strong>many values in one variable</strong>, in order. Lists can be changed (mutable).</p>
+<div class="code-block"><pre><code>marks = [85, 92, 78, 64]
+print(marks)
+print(marks[0], marks[-1])
+print(len(marks))
+
+marks[2] = 80          <span class="com"># change an item</span>
+print(marks)</code></pre></div>
+<h3>List methods</h3>
+<div class="code-block"><pre><code>items = ["pen", "book"]
+items.append("bag")        <span class="com"># add at end</span>
+items.insert(0, "pencil")  <span class="com"># add at position</span>
+print(items)
+
+items.remove("book")       <span class="com"># remove by value</span>
+last = items.pop()         <span class="com"># remove last</span>
+print(items, "| removed:", last)
+
+nums = [5, 2, 9, 1]
+nums.sort()
+print(nums)
+nums.reverse()
+print(nums)
+print(max(nums), min(nums), sum(nums))</code></pre></div>
+<h3>List comprehension (short way to build lists)</h3>
+<div class="code-block"><pre><code>squares = [x * x for x in range(1, 6)]
+print(squares)
+
+evens = [x for x in range(20) if x % 2 == 0]
+print(evens)</code></pre></div>
+<details class="exercise"><summary>🏋️ Exercise: Find the average of a list of marks</summary>
+<div class="code-block"><pre><code>marks = [72, 88, 95, 60, 81]
+avg = sum(marks) / len(marks)
+print(f"Average: {avg:.2f}")</code></pre></div></details>
+</section>
+
+<!-- ===================== 12 ===================== -->
+<section class="lesson" id="tuples" data-group="Data Structures" data-title="Tuples & Sets">
+<h2><span class="num">12</span> Tuples and Sets</h2>
+<h3>Tuple – a list that cannot change</h3>
+<div class="code-block"><pre><code>point = (10, 20)
+colors = ("red", "green", "blue")
+print(point[0], colors[1])
+print(len(colors))
+
+x, y = point          <span class="com"># unpacking</span>
+print(x, y)</code></pre></div>
+<h3>Set – unique items, no order</h3>
+<div class="code-block"><pre><code>nums = {1, 2, 2, 3, 3, 3}
+print(nums)                 <span class="com"># duplicates removed</span>
+nums.add(4)
+print(nums)
+
+a = {1, 2, 3}
+b = {3, 4, 5}
+print(a | b)   <span class="com"># union</span>
+print(a & b)   <span class="com"># intersection</span>
+print(a - b)   <span class="com"># difference</span></code></pre></div>
+<table>
+  <tr><th></th><th>List</th><th>Tuple</th><th>Set</th></tr>
+  <tr><td>Brackets</td><td><code>[ ]</code></td><td><code>( )</code></td><td><code>{ }</code></td></tr>
+  <tr><td>Ordered</td><td>✅</td><td>✅</td><td>❌</td></tr>
+  <tr><td>Changeable</td><td>✅</td><td>❌</td><td>✅</td></tr>
+  <tr><td>Duplicates</td><td>✅</td><td>✅</td><td>❌</td></tr>
+</table>
+</section>
+
+<!-- ===================== 13 ===================== -->
+<section class="lesson" id="dicts" data-group="Data Structures" data-title="Dictionaries">
+<h2><span class="num">13</span> Dictionaries</h2>
+<p>A dictionary stores data as <strong>key : value</strong> pairs – like a real dictionary (word : meaning).</p>
+<div class="code-block"><pre><code>student = {
+    "name": "Rahul",
+    "age": 15,
+    "grade": "10th"
+}
+print(student["name"])
+print(student.get("age"))
+
+student["age"] = 16          <span class="com"># update</span>
+student["city"] = "Mumbai"   <span class="com"># add new</span>
+del student["grade"]         <span class="com"># delete</span>
+print(student)</code></pre></div>
+<h3>Looping through a dictionary</h3>
+<div class="code-block"><pre><code>prices = {"apple": 40, "banana": 10, "mango": 60}
+
+for fruit, price in prices.items():
+    print(f"{fruit} costs Rs {price}")
+
+print(list(prices.keys()))
+print(list(prices.values()))</code></pre></div>
+<details class="exercise"><summary>🏋️ Exercise: Count how many times each letter appears in a word</summary>
+<div class="code-block"><pre><code>word = "banana"
+count = {}
+for ch in word:
+    count[ch] = count.get(ch, 0) + 1
+print(count)</code></pre></div></details>
+<div class="quiz" data-answer="2">
+  <div class="q">Q: How do you get the value for key <code>"name"</code> from dict <code>d</code>?</div>
+  <label><input type="radio" name="q13"> d.name</label>
+  <label><input type="radio" name="q13"> d(name)</label>
+  <label><input type="radio" name="q13"> d["name"]</label>
+  <div class="fb"></div>
+</div>
+</section>
+
+<!-- ===================== 14 ===================== -->
+<section class="lesson" id="functions" data-group="Functions & Modules" data-title="Functions">
+<h2><span class="num">14</span> Functions</h2>
+<p>A function is a <strong>reusable block of code</strong> with a name. Write once, use many times.</p>
+<div class="code-block"><pre><code>def greet():
+    print("Hello, welcome to class!")
+
+greet()
+greet()</code></pre></div>
+<h3>Parameters and return values</h3>
+<div class="code-block"><pre><code>def add(a, b):
+    return a + b
+
+result = add(5, 3)
+print(result)
+print(add(10, 20))</code></pre></div>
+<h3>Default and keyword arguments</h3>
+<div class="code-block"><pre><code>def introduce(name, city="Delhi"):
+    print(f"I am {name} from {city}")
+
+introduce("Neha")
+introduce("Arjun", "Pune")
+introduce(city="Goa", name="Zoya")</code></pre></div>
+<h3>Returning multiple values</h3>
+<div class="code-block"><pre><code>def min_max(numbers):
+    return min(numbers), max(numbers)
+
+low, high = min_max([4, 9, 1, 7])
+print(low, high)</code></pre></div>
+<h3>Lambda (tiny one-line function)</h3>
+<div class="code-block"><pre><code>square = lambda x: x * x
+print(square(6))
+
+nums = [3, 1, 2]
+print(sorted(nums, key=lambda n: -n))</code></pre></div>
+<details class="exercise"><summary>🏋️ Exercise: Write a function to check if a number is prime</summary>
+<div class="code-block"><pre><code>def is_prime(n):
+    if n < 2:
+        return False
+    for i in range(2, int(n ** 0.5) + 1):
+        if n % i == 0:
+            return False
+    return True
+
+for x in range(1, 20):
+    if is_prime(x):
+        print(x, end=" ")</code></pre></div></details>
+</section>
+
+<!-- ===================== 15 ===================== -->
+<section class="lesson" id="modules" data-group="Functions & Modules" data-title="Modules">
+<h2><span class="num">15</span> Modules and Libraries</h2>
+<p>A module is a file of ready-made code. Python comes with many built-in modules.</p>
+<div class="code-block"><pre><code>import math
+print(math.sqrt(49))
+print(math.pi)
+print(math.ceil(4.2), math.floor(4.8))
+
+import random
+print(random.randint(1, 6))          <span class="com"># dice roll</span>
+print(random.choice(["rock", "paper", "scissors"]))
+
+from datetime import date
+print(date.today())</code></pre></div>
+<h3>Installing outside libraries</h3>
+<div class="code-block" data-norun><pre><code>pip install requests
+pip install numpy</code></pre></div>
+<h3>Making your own module</h3>
+<p>Save this as <code>mytools.py</code>:</p>
+<div class="code-block" data-norun><pre><code>def double(n):
+    return n * 2</code></pre></div>
+<p>Then use it in another file in the same folder:</p>
+<div class="code-block" data-norun><pre><code>import mytools
+print(mytools.double(21))</code></pre></div>
+</section>
+
+<!-- ===================== 16 ===================== -->
+<section class="lesson" id="errors" data-group="Advanced Basics" data-title="Handling Errors">
+<h2><span class="num">16</span> Handling Errors (try / except)</h2>
+<p>Errors stop your program. With <code>try/except</code> you can catch them and continue safely.</p>
+<div class="code-block"><pre><code>try:
+    number = int("abc")
+except ValueError:
+    print("That is not a valid number!")
+
+try:
+    print(10 / 0)
+except ZeroDivisionError:
+    print("You cannot divide by zero")
+finally:
+    print("This always runs")</code></pre></div>
+<h3>Common errors</h3>
+<table>
+  <tr><th>Error</th><th>When it happens</th></tr>
+  <tr><td><code>SyntaxError</code></td><td>Code is written wrongly (missing <code>:</code> or bracket)</td></tr>
+  <tr><td><code>IndentationError</code></td><td>Wrong spaces at the start of a line</td></tr>
+  <tr><td><code>NameError</code></td><td>Using a variable that does not exist</td></tr>
+  <tr><td><code>TypeError</code></td><td>Wrong type, e.g. <code>"5" + 5</code></td></tr>
+  <tr><td><code>ValueError</code></td><td>Right type, wrong value, e.g. <code>int("hi")</code></td></tr>
+  <tr><td><code>IndexError</code></td><td>List position doesn't exist</td></tr>
+  <tr><td><code>KeyError</code></td><td>Dictionary key doesn't exist</td></tr>
+</table>
+<div class="tip">💡 Read error messages from the <strong>bottom line</strong> – it tells you the error type and the line number.</div>
+</section>
+
+<!-- ===================== 17 ===================== -->
+<section class="lesson" id="files" data-group="Advanced Basics" data-title="Files">
+<h2><span class="num">17</span> Working with Files</h2>
+<div class="code-block"><pre><code><span class="com"># Write to a file ("w" overwrites)</span>
+with open("notes.txt", "w") as f:
+    f.write("Line 1\n")
+    f.write("Line 2\n")
+
+<span class="com"># Add to a file ("a" appends)</span>
+with open("notes.txt", "a") as f:
+    f.write("Line 3\n")
+
+<span class="com"># Read a file</span>
+with open("notes.txt", "r") as f:
+    for line in f:
+        print(line.strip())</code></pre></div>
+<table>
+  <tr><th>Mode</th><th>Meaning</th></tr>
+  <tr><td><code>"r"</code></td><td>Read (default)</td></tr>
+  <tr><td><code>"w"</code></td><td>Write – creates new / erases old content</td></tr>
+  <tr><td><code>"a"</code></td><td>Append – adds to the end</td></tr>
+</table>
+<div class="note">📝 <code>with</code> automatically closes the file for you – always use it.</div>
+</section>
+
+<!-- ===================== 18 ===================== -->
+<section class="lesson" id="oop" data-group="Advanced Basics" data-title="Classes & Objects">
+<h2><span class="num">18</span> Classes and Objects (OOP)</h2>
+<p>A <strong>class</strong> is a blueprint. An <strong>object</strong> is a thing built from that blueprint. Example: <em>Car</em> is a class; <em>my red Swift</em> is an object.</p>
+<div class="code-block"><pre><code>class Student:
+    def __init__(self, name, marks):
+        self.name = name        <span class="com"># attribute</span>
+        self.marks = marks
+
+    def result(self):           <span class="com"># method</span>
+        if self.marks >= 40:
+            return f"{self.name} passed"
+        return f"{self.name} failed"
+
+s1 = Student("Isha", 82)
+s2 = Student("Kabir", 35)
+print(s1.result())
+print(s2.result())
+print(s1.name, s1.marks)</code></pre></div>
+<h3>Inheritance – a child class gets features of a parent</h3>
+<div class="code-block"><pre><code>class Animal:
+    def __init__(self, name):
+        self.name = name
+    def speak(self):
+        return "..."
+
+class Dog(Animal):
+    def speak(self):
+        return f"{self.name} says Woof!"
+
+class Cat(Animal):
+    def speak(self):
+        return f"{self.name} says Meow!"
+
+for pet in [Dog("Bruno"), Cat("Kitty")]:
+    print(pet.speak())</code></pre></div>
+</section>
+
+<!-- ===================== 19 ===================== -->
+<section class="lesson" id="projects" data-group="Practice" data-title="Mini Projects">
+<h2><span class="num">19</span> Mini Projects</h2>
+<h3>🎯 Project 1: Number Guessing Game</h3>
+<p>Run this on your computer (it uses <code>input()</code> in a loop).</p>
+<div class="code-block"><pre><code>import random
+
+secret = random.randint(1, 50)
+tries = 0
+
+while True:
+    guess = int(input("Guess a number (1-50): "))
+    tries += 1
+    if guess < secret:
+        print("Too low!")
+    elif guess > secret:
+        print("Too high!")
+    else:
+        print(f"Correct! You took {tries} tries.")
+        break</code></pre></div>
+<h3>🧮 Project 2: Simple Calculator</h3>
+<div class="code-block"><pre><code>def calculate(a, op, b):
+    if op == "+": return a + b
+    if op == "-": return a - b
+    if op == "*": return a * b
+    if op == "/":
+        return a / b if b != 0 else "Cannot divide by zero"
+    return "Unknown operator"
+
+print(calculate(12, "+", 8))
+print(calculate(12, "/", 0))
+print(calculate(7, "*", 6))</code></pre></div>
+<h3>📒 Project 3: Student Report Card</h3>
+<div class="code-block"><pre><code>students = {
+    "Aarav": [88, 92, 79],
+    "Diya":  [95, 98, 91],
+    "Vihaan": [55, 61, 48],
+}
+
+def grade(avg):
+    if avg >= 90: return "A"
+    if avg >= 75: return "B"
+    if avg >= 50: return "C"
+    return "F"
+
+print(f"{'Name':<8}{'Avg':>6}  Grade")
+print("-" * 22)
+for name, marks in students.items():
+    avg = sum(marks) / len(marks)
+    print(f"{name:<8}{avg:>6.1f}  {grade(avg)}")</code></pre></div>
+<h3>📝 Project 4: To-Do List</h3>
+<div class="code-block"><pre><code>todo = []
+
+def add_task(task):
+    todo.append({"task": task, "done": False})
+
+def complete(index):
+    todo[index]["done"] = True
+
+def show():
+    for i, t in enumerate(todo):
+        mark = "✔" if t["done"] else " "
+        print(f"{i}. [{mark}] {t['task']}")
+
+add_task("Finish homework")
+add_task("Practice Python")
+add_task("Read a book")
+complete(1)
+show()</code></pre></div>
+</section>
+
+<!-- ===================== 20 ===================== -->
+<section class="lesson" id="challenges" data-group="Practice" data-title="Practice Challenges">
+<h2><span class="num">20</span> Practice Challenges</h2>
+<p>Try each one yourself first, then open the solution.</p>
+<details class="exercise"><summary>1. Reverse a string without using [::-1]</summary>
+<div class="code-block"><pre><code>s = "student"
+rev = ""
+for ch in s:
+    rev = ch + rev
+print(rev)</code></pre></div></details>
+<details class="exercise"><summary>2. Check if a word is a palindrome</summary>
+<div class="code-block"><pre><code>word = "level"
+print("Palindrome" if word == word[::-1] else "Not palindrome")</code></pre></div></details>
+<details class="exercise"><summary>3. Print the first 10 Fibonacci numbers</summary>
+<div class="code-block"><pre><code>a, b = 0, 1
+for _ in range(10):
+    print(a, end=" ")
+    a, b = b, a + b</code></pre></div></details>
+<details class="exercise"><summary>4. Find the factorial of a number</summary>
+<div class="code-block"><pre><code>def factorial(n):
+    result = 1
+    for i in range(2, n + 1):
+        result *= i
+    return result
+
+print(factorial(5))</code></pre></div></details>
+<details class="exercise"><summary>5. Count vowels in a sentence</summary>
+<div class="code-block"><pre><code>sentence = "Python is fun to learn"
+vowels = sum(1 for ch in sentence.lower() if ch in "aeiou")
+print("Vowels:", vowels)</code></pre></div></details>
+<details class="exercise"><summary>6. FizzBuzz (1 to 20)</summary>
+<div class="code-block"><pre><code>for i in range(1, 21):
+    if i % 15 == 0:
+        print("FizzBuzz")
+    elif i % 3 == 0:
+        print("Fizz")
+    elif i % 5 == 0:
+        print("Buzz")
+    else:
+        print(i)</code></pre></div></details>
+<details class="exercise"><summary>7. Find the second largest number in a list</summary>
+<div class="code-block"><pre><code>nums = [12, 45, 7, 45, 33]
+unique = sorted(set(nums))
+print(unique[-2])</code></pre></div></details>
+<details class="exercise"><summary>8. Convert Celsius to Fahrenheit for 0–100 (step 20)</summary>
+<div class="code-block"><pre><code>for c in range(0, 101, 20):
+    f = c * 9 / 5 + 32
+    print(f"{c}°C = {f}°F")</code></pre></div></details>
+<h3>🚀 What to learn next</h3>
+<ul>
+  <li>📦 Libraries: <code>numpy</code>, <code>pandas</code>, <code>matplotlib</code></li>
+  <li>🌐 Web: <code>Flask</code> or <code>Django</code></li>
+  <li>🎮 Games: <code>pygame</code></li>
+  <li>🤖 AI/ML: <code>scikit-learn</code></li>
+  <li>🧩 Practice daily on sites like HackerRank, LeetCode or Codewars</li>
+</ul>
+</section>
+
+<!-- ===================== Playground ===================== -->
+<section class="lesson playground" id="playground" data-group="Practice" data-title="Playground">
+<h2><span class="num">▶</span> Python Playground</h2>
+<p>Write any Python code below and press <b>Run</b>. Runs fully in your browser (first run downloads Python, ~10 MB).</p>
+<textarea id="pgCode" spellcheck="false"># Write your code here
+name = "Student"
+for i in range(3):
+    print(f"Hello {name}! #{i + 1}")</textarea>
+<div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+  <button class="btn primary" id="pgRun">▶ Run</button>
+  <button class="btn" id="pgClear">Clear</button>
+  <span id="pyStatus"></span>
+</div>
+<div class="output" id="pgOut" style="border-radius:10px;margin-top:10px"></div>
+</section>
+
+</main>
+</div>
+
+<script>
+(function () {
+  const lessons = [...document.querySelectorAll("section.lesson")];
+  const nav = document.getElementById("sidebar");
+  const STORE = "py-course-done";
+  let done = new Set(JSON.parse(localStorage.getItem(STORE) || "[]"));
+
+  /* ---------- Sidebar ---------- */
+  let lastGroup = "";
+  lessons.forEach((sec) => {
+    const g = sec.dataset.group;
+    if (g !== lastGroup) {
+      const h = document.createElement("div");
+      h.className = "group"; h.textContent = g; nav.appendChild(h); lastGroup = g;
+    }
+    const a = document.createElement("a");
+    a.href = "#" + sec.id;
+    a.dataset.id = sec.id;
+    a.innerHTML = `<span>${sec.dataset.title}</span><span class="tick">✔</span>`;
+    a.addEventListener("click", () => nav.classList.remove("open"));
+    nav.appendChild(a);
+
+    if (sec.id !== "playground") {
+      const foot = document.createElement("div");
+      foot.className = "lesson-foot";
+      foot.innerHTML = `<span style="color:var(--muted);font-size:.9rem">Finished this lesson?</span>
+        <button class="btn mark">Mark as complete</button>`;
+      sec.appendChild(foot);
+      foot.querySelector(".mark").addEventListener("click", () => {
+        done.has(sec.id) ? done.delete(sec.id) : done.add(sec.id);
+        save();
+      });
+    }
+  });
+
+  const total = lessons.filter(s => s.id !== "playground").length;
+  function save() {
+    localStorage.setItem(STORE, JSON.stringify([...done]));
+    nav.querySelectorAll("a").forEach(a => a.classList.toggle("done", done.has(a.dataset.id)));
+    lessons.forEach(sec => {
+      const b = sec.querySelector(".mark");
+      if (b) { const d = done.has(sec.id); b.textContent = d ? "✔ Completed" : "Mark as complete"; b.classList.toggle("primary", d); }
+    });
+    const pct = Math.round(done.size / total * 100);
+    document.getElementById("progressBar").style.width = pct + "%";
+    document.getElementById("progressText").textContent = pct + "% done";
+  }
+  save();
+
+  /* ---------- Active link on scroll ---------- */
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        nav.querySelectorAll("a").forEach(a => a.classList.toggle("active", a.dataset.id === e.target.id));
+      }
+    });
+  }, { rootMargin: "-40% 0px -55% 0px" });
+  lessons.forEach(s => io.observe(s));
+
+  document.getElementById("menuBtn").onclick = () => nav.classList.toggle("open");
+
+  /* ---------- Theme ---------- */
+  const themeBtn = document.getElementById("themeBtn");
+  function applyTheme(d) { document.body.classList.toggle("dark", d); themeBtn.textContent = d ? "☀️" : "🌙"; }
+  applyTheme(localStorage.getItem("py-course-theme") === "dark");
+  themeBtn.onclick = () => {
+    const d = !document.body.classList.contains("dark");
+    localStorage.setItem("py-course-theme", d ? "dark" : "light"); applyTheme(d);
+  };
+
+  /* ---------- Syntax highlight ---------- */
+  const KW = /\b(def|return|if|elif|else|for|while|in|not|and|or|import|from|as|class|try|except|finally|with|break|continue|pass|lambda|True|False|None|is|del|global|yield)\b/g;
+  const BI = /\b(print|input|len|range|int|float|str|bool|type|list|dict|set|tuple|sum|min|max|sorted|enumerate|open|round|abs)\b(?=\()/g;
+  function highlight(codeEl) {
+    if (codeEl.querySelector("span")) return; // already marked comments manually
+    let html = codeEl.innerHTML;
+    const tokens = [];
+    const stash = (cls) => (m) => { tokens.push(`<span class="${cls}">${m}</span>`); return `\u0000${tokens.length - 1}\u0000`; };
+    html = html.replace(/("""[\s\S]*?"""|f?"[^"\n]*"|f?'[^'\n]*')/g, stash("str"));
+    html = html.replace(/#[^\n]*/g, stash("com"));
+    html = html.replace(KW, stash("kw"));
+    html = html.replace(BI, stash("bi"));
+    html = html.replace(/(?<!\u0000)\b\d+(\.\d+)?\b(?!\u0000)/g, stash("num-l"));
+    html = html.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[i]);
+    codeEl.innerHTML = html;
+  }
+
+  /* ---------- Pyodide runner ---------- */
+  let pyodideReady = null;
+  function loadPy() {
+    if (pyodideReady) return pyodideReady;
+    const status = document.getElementById("pyStatus");
+    status.textContent = "Loading Python…";
+    pyodideReady = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";
+      s.onload = async () => {
+        try { const py = await loadPyodide(); status.textContent = "Python ready ✔"; resolve(py); }
+        catch (e) { reject(e); }
+      };
+      s.onerror = () => { pyodideReady = null; status.textContent = ""; reject(new Error("Could not load Python. Check your internet connection.")); };
+      document.head.appendChild(s);
+    });
+    return pyodideReady;
+  }
+
+  async function runCode(code, outEl) {
+    outEl.style.display = "block";
+    outEl.classList.remove("err");
+    outEl.textContent = "Running…";
+    try {
+      const py = await loadPy();
+      let buf = "";
+      py.setStdout({ batched: (t) => buf += t + "\n" });
+      py.setStderr({ batched: (t) => buf += t + "\n" });
+      py.globals.set("__js_prompt", (msg) => {
+        const v = window.prompt(msg || "Input:") ?? "";
+        buf += (msg || "") + v + "\n";
+        return v;
+      });
+      await py.runPythonAsync(
+        "import builtins\nbuiltins.input = lambda msg='': __js_prompt(str(msg))\n" +
+        "_g = {'__name__':'__main__'}\n"
+      );
+      py.globals.set("__user_code", code);
+      await py.runPythonAsync("exec(__user_code, _g)");
+      outEl.textContent = buf || "(no output)";
+    } catch (e) {
+      outEl.classList.add("err");
+      const msg = String(e.message || e);
+      const lines = msg.trim().split("\n");
+      const tail = lines.filter(l => !l.includes('File "<exec>"') && !l.includes("_pyodide") && !l.startsWith("  ")).slice(-1)[0] || msg;
+      outEl.textContent = tail;
+    }
+  }
+
+  document.querySelectorAll(".code-block").forEach((block) => {
+    const codeEl = block.querySelector("code");
+    highlight(codeEl);
+    const tools = document.createElement("div");
+    tools.className = "tools";
+    const copy = document.createElement("button");
+    copy.textContent = "Copy";
+    copy.onclick = () => {
+      navigator.clipboard.writeText(codeEl.innerText).then(() => {
+        copy.textContent = "Copied!"; setTimeout(() => copy.textContent = "Copy", 1200);
+      });
+    };
+    tools.appendChild(copy);
+    if (!block.hasAttribute("data-norun")) {
+      const run = document.createElement("button");
+      run.className = "run"; run.textContent = "▶ Run";
+      const out = document.createElement("div");
+      out.className = "output";
+      block.after(out);
+      run.onclick = () => runCode(codeEl.innerText, out);
+      tools.appendChild(run);
+    }
+    block.appendChild(tools);
+  });
+
+  /* ---------- Playground ---------- */
+  const pgOut = document.getElementById("pgOut");
+  document.getElementById("pgRun").onclick = () => runCode(document.getElementById("pgCode").value, pgOut);
+  document.getElementById("pgClear").onclick = () => { pgOut.textContent = ""; pgOut.style.display = "none"; };
+  document.getElementById("pgCode").addEventListener("keydown", (e) => {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const t = e.target, s = t.selectionStart;
+      t.value = t.value.slice(0, s) + "    " + t.value.slice(t.selectionEnd);
+      t.selectionStart = t.selectionEnd = s + 4;
+    }
+  });
+
+  /* ---------- Quizzes ---------- */
+  document.querySelectorAll(".quiz").forEach((quiz) => {
+    const ans = Number(quiz.dataset.answer);
+    const labels = [...quiz.querySelectorAll("label")];
+    const fb = quiz.querySelector(".fb");
+    labels.forEach((lab, i) => {
+      lab.querySelector("input").addEventListener("change", () => {
+        labels.forEach(l => l.classList.remove("correct", "wrong"));
+        if (i === ans) { lab.classList.add("correct"); fb.textContent = "✅ Correct! Well done."; }
+        else { lab.classList.add("wrong"); fb.textContent = "❌ Not quite – try again."; }
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

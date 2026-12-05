@@ -974,6 +974,30 @@ class EmailService:
     if not ok:
       logger.error("Traveler member-update email failed: %s", err)
 
+  def notify_happiness_gift_donor(
+    self, to: str, *, origin: str, name: str, items: List[Dict[str, Any]], total_inr: int, payment_id: str
+  ) -> None:
+    kw = dict(origin=origin, name=name, items=items, total_inr=total_inr, payment_id=payment_id)
+    ok, err = self.send_plain_and_html(
+      to,
+      "🎁 Thank you for sending a smile — Wonder Baboon",
+      happiness_gift_thanks_plain(**kw),
+      happiness_gift_thanks_html(**kw),
+    )
+    if not ok:
+      logger.error("Happiness gift thank-you email to %s failed: %s", to, err)
+
+  def notify_toy_donor(self, to: str, *, origin: str, name: str, address: str) -> None:
+    kw = dict(origin=origin, name=name, address=address)
+    ok, err = self.send_plain_and_html(
+      to,
+      "🧸 Thank you for donating your toys — Wonder Baboon",
+      toy_donation_thanks_plain(**kw),
+      toy_donation_thanks_html(**kw),
+    )
+    if not ok:
+      logger.error("Toy donation thank-you email to %s failed: %s", to, err)
+
   def notify_new_story_subscriber(
     self,
     to: str,
@@ -1081,6 +1105,178 @@ def new_story_subscriber_plain_text(
     f"Read it here: {story_url}\n\n"
     f"You're getting this because you followed {author_name}. You can unfollow any time from their story.\n\n"
     "Wonder Baboon · The Quibbler\n"
+  )
+
+
+def _happiness_shell(*, origin: str, title: str, eyebrow: str, headline: str, intro_html: str, body_html: str) -> str:
+  """Warm cream / amber palette matching the Happiness Project page."""
+  bg = "#f6eee2"
+  card = "#fffdf9"
+  ink = "#2a2118"
+  soft = "#6b5643"
+  amber = "#b8691c"
+  hero = f"{origin}/assets/1284838.png"
+  page = f"{origin}/happiness-project"
+  return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width" />
+<title>{_safe(title)}</title></head>
+<body style="margin:0;padding:0;background:{bg};font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:{ink};">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:{bg};padding:32px 12px;">
+  <tr><td align="center">
+    <table role="presentation" width="580" cellspacing="0" cellpadding="0" style="max-width:580px;width:100%;background:{card};border-radius:20px;overflow:hidden;box-shadow:0 20px 50px rgba(60,35,10,0.16);border:1px solid #efdfc6;">
+      <tr><td style="background:#ffffff;line-height:0;">
+        <a href="{page}"><img src="{hero}" width="580" alt="The Pursuit of Happiness" style="display:block;width:100%;max-width:580px;height:auto;border:0;" /></a>
+      </td></tr>
+      <tr><td style="padding:30px 32px 6px;text-align:center;border-top:3px solid {amber};">
+        <p style="margin:0 0 10px;font-size:11px;letter-spacing:0.34em;text-transform:uppercase;font-weight:700;color:{amber};">{_safe(eyebrow)}</p>
+        <h1 style="margin:0;font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;color:{ink};">{headline}</h1>
+      </td></tr>
+      <tr><td style="padding:18px 32px 0;font-size:15px;line-height:1.7;color:#4a3a2a;">{intro_html}</td></tr>
+      <tr><td style="padding:8px 32px 0;">{body_html}</td></tr>
+      <tr><td style="padding:26px 32px 4px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff7ea;border-radius:14px;">
+          <tr><td style="padding:20px 22px;font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:16px;line-height:1.6;color:#4a3a2a;text-align:center;">
+            &ldquo;We don&rsquo;t just visit places. We support the people, stories and communities that make those places worth visiting.&rdquo;
+          </td></tr>
+        </table>
+      </td></tr>
+      <tr><td align="center" style="padding:24px 32px 6px;">
+        <table role="presentation" cellspacing="0" cellpadding="0"><tr><td style="border-radius:999px;background:{ink};">
+          <a href="{page}" style="display:inline-block;padding:13px 28px;font-size:15px;font-weight:700;color:#fffdf9;text-decoration:none;border-radius:999px;">Visit the Happiness Project &rarr;</a>
+        </td></tr></table>
+      </td></tr>
+      <tr><td style="padding:22px 32px 30px;font-size:15px;line-height:1.6;color:{ink};">
+        With gratitude,<br /><strong style="color:{amber};">Team Wonder Baboon</strong>
+        <p style="margin:12px 0 0;font-size:13px;color:{soft};">Questions? Just reply to this email or call <a href="tel:+919151584677" style="color:{amber};text-decoration:none;">+91 91515 84677</a>.</p>
+      </td></tr>
+      <tr><td style="padding:16px 24px;background:#f3e6d2;font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{soft};text-align:center;">
+        Wonder Baboon &middot; The Happiness Project &middot; Give back. Leave good stories.
+      </td></tr>
+    </table>
+  </td></tr></table>
+</body></html>"""
+
+
+def _happiness_steps_html(steps: List[Tuple[str, str, str]]) -> str:
+  rows = "".join(
+    f"""<tr>
+      <td width="44" valign="top" style="padding:10px 0;"><div style="width:30px;height:30px;line-height:30px;border-radius:50%;background:#b8691c;color:#fff;text-align:center;font-weight:700;font-size:14px;">{_safe(n)}</div></td>
+      <td valign="top" style="padding:10px 0;font-size:14px;line-height:1.55;color:#4a3a2a;"><strong style="color:#2a2118;">{_safe(t)}</strong><br />{_safe(d)}</td>
+    </tr>"""
+    for n, t, d in steps
+  )
+  return f"""<p style="margin:26px 0 4px;font-size:12px;letter-spacing:0.2em;text-transform:uppercase;font-weight:700;color:#9a6b2f;">What happens next</p>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0">{rows}</table>"""
+
+
+_GIFT_EMOJI = {"drawing_kit": "🎨", "football": "⚽", "drawing_book": "📒"}
+
+
+def happiness_gift_thanks_html(*, origin: str, name: str, items: List[Dict[str, Any]], total_inr: int, payment_id: str) -> str:
+  first = (name or "friend").strip().split(" ")[0]
+  count = sum(int(i.get("qty") or 0) for i in items)
+  rows = "".join(
+    f"""<tr>
+      <td style="padding:14px 16px;border-bottom:1px solid #f0e2cc;font-size:15px;color:#2a2118;">
+        <span style="font-size:20px;vertical-align:middle;">{_GIFT_EMOJI.get(str(i.get('slug')), '🎁')}</span>
+        <span style="vertical-align:middle;margin-left:8px;font-weight:600;">{_safe(i.get('label'))}</span>
+        <span style="vertical-align:middle;color:#8a7360;font-size:13px;"> &times; {int(i.get('qty') or 0)}</span>
+      </td>
+      <td align="right" style="padding:14px 16px;border-bottom:1px solid #f0e2cc;font-size:15px;font-weight:700;color:#2a2118;">{_inr(i.get('totalInr') or 0)}</td>
+    </tr>"""
+    for i in items
+  )
+  body = f"""<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:14px;border:1px solid #f0e2cc;border-radius:14px;overflow:hidden;background:#ffffff;">
+    <tr><td colspan="2" style="padding:12px 16px;background:#2a2118;color:#fffdf9;font-size:12px;letter-spacing:0.18em;text-transform:uppercase;font-weight:700;">Your gift of happiness</td></tr>
+    {rows}
+    <tr>
+      <td style="padding:16px;background:#fff7ea;font-size:15px;font-weight:700;color:#2a2118;">Total gifted</td>
+      <td align="right" style="padding:16px;background:#fff7ea;font-family:Georgia,'Times New Roman',serif;font-size:22px;font-weight:700;color:#b8691c;">{_inr(total_inr)}</td>
+    </tr>
+  </table>
+  <p style="margin:10px 0 0;font-size:12px;color:#8a7360;">Payment reference: <span style="font-family:monospace;">{_safe(payment_id)}</span></p>
+  {_happiness_steps_html([
+    ("1", "We pack it", "Your gift goes into the bag of our trip leader on the next Wonder Baboon trip."),
+    ("2", "We carry it", "Through mountain hamlets, villages and roadside towns we travel through."),
+    ("3", "A child smiles", "It is handed to a kid there, and we share the photos and story with you."),
+  ])}"""
+  intro = (
+    f"<p style=\"margin:0 0 12px;\">Dear {_safe(first)},</p>"
+    f"<p style=\"margin:0;\">Thank you for sending {'a smile' if count == 1 else f'{count} smiles'} to the places we travel through. "
+    "Somewhere in the hills, a child is about to get something that is entirely theirs, and it is because of you.</p>"
+  )
+  return _happiness_shell(
+    origin=origin,
+    title="Thank you for sending a smile",
+    eyebrow="The Pursuit of Happiness",
+    headline="Thank you for <em style=\"color:#b8691c;\">sending a smile.</em>",
+    intro_html=intro,
+    body_html=body,
+  )
+
+
+def happiness_gift_thanks_plain(*, name: str, items: List[Dict[str, Any]], total_inr: int, payment_id: str, origin: str) -> str:
+  first = (name or "friend").strip().split(" ")[0]
+  lines = [f"  {int(i.get('qty') or 0)} x {i.get('label')}  {_inr(i.get('totalInr') or 0)}" for i in items]
+  return (
+    "THE PURSUIT OF HAPPINESS\nThank you for sending a smile.\n\n"
+    f"Dear {first},\n\n"
+    "Thank you for your gift to the places we travel through. Somewhere in the hills, a child is about to get "
+    "something that is entirely theirs, and it is because of you.\n\n"
+    "Your gift:\n" + "\n".join(lines) + f"\n  Total: {_inr(total_inr)}\n"
+    f"  Payment reference: {payment_id}\n\n"
+    "What happens next:\n"
+    "  1. We pack it into our trip leader's bag for the next Wonder Baboon trip.\n"
+    "  2. We carry it to the villages and towns we travel through.\n"
+    "  3. A child smiles, and we share the photos and story with you.\n\n"
+    "\"We don't just visit places. We support the people, stories and communities that make those places worth visiting.\"\n\n"
+    f"{origin}/happiness-project\n\n"
+    "With gratitude,\nTeam Wonder Baboon\n+91 91515 84677\n"
+  )
+
+
+def toy_donation_thanks_html(*, origin: str, name: str, address: str) -> str:
+  first = (name or "friend").strip().split(" ")[0]
+  body = f"""<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:14px;border:1px dashed #b8691c;border-radius:14px;background:#ffffff;">
+    <tr><td style="padding:18px 20px;">
+      <p style="margin:0 0 6px;font-size:12px;letter-spacing:0.18em;text-transform:uppercase;font-weight:700;color:#9a6b2f;">🧸 Pickup address</p>
+      <p style="margin:0;font-size:15px;line-height:1.6;color:#2a2118;">{_safe(address)}</p>
+    </td></tr>
+  </table>
+  {_happiness_steps_html([
+    ("1", "We call you", "Our team will reach out on your number to fix a convenient pickup time."),
+    ("2", "We collect the toys", "Keep them in a bag or box. A quick clean is all they need."),
+    ("3", "They find a new home", "We carry them on our trips to kids in the places we travel through."),
+  ])}"""
+  intro = (
+    f"<p style=\"margin:0 0 12px;\">Dear {_safe(first)},</p>"
+    "<p style=\"margin:0;\">Thank you for choosing to give your old toys a second story. "
+    "We have received your request and will be in touch soon to arrange the pickup.</p>"
+  )
+  return _happiness_shell(
+    origin=origin,
+    title="Thank you for donating your toys",
+    eyebrow="The Pursuit of Happiness",
+    headline="Your toys are about to <em style=\"color:#b8691c;\">start a new story.</em>",
+    intro_html=intro,
+    body_html=body,
+  )
+
+
+def toy_donation_thanks_plain(*, name: str, address: str, origin: str) -> str:
+  first = (name or "friend").strip().split(" ")[0]
+  return (
+    "THE PURSUIT OF HAPPINESS\nYour toys are about to start a new story.\n\n"
+    f"Dear {first},\n\n"
+    "Thank you for choosing to give your old toys a second story. We have received your request and will be "
+    "in touch soon to arrange the pickup.\n\n"
+    f"Pickup address:\n  {address}\n\n"
+    "What happens next:\n"
+    "  1. We call you to fix a convenient pickup time.\n"
+    "  2. We collect the toys. A quick clean is all they need.\n"
+    "  3. We carry them to kids in the places we travel through.\n\n"
+    f"{origin}/happiness-project\n\n"
+    "With gratitude,\nTeam Wonder Baboon\n+91 91515 84677\n"
   )
 
 

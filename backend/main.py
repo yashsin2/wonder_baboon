@@ -27,6 +27,7 @@ from auth_utils import (
   verify_password,
 )
 from config import (
+  BOOKING_NOTIFY_EMAIL,
   CORS_ORIGINS,
   FRONTEND_PUBLIC_ORIGIN,
   GST_PERCENT,
@@ -58,6 +59,10 @@ from models import (
   EmailOtpRequest,
   ForgotPasswordOtpRequest,
   GuestBookingRequest,
+  HAPPINESS_ITEM_LABELS,
+  HAPPINESS_ITEM_PRICES,
+  HappinessOrderRequest,
+  HappinessVerifyRequest,
   MobileOtpRequest,
   OtpVerifyRequest,
   PlannedTripRequest,
@@ -67,6 +72,7 @@ from models import (
   ResetPasswordRequest,
   SignupOtpRequest,
   SignupOtpVerifyRequest,
+  ToyDonationRequest,
   TravelerContact,
   TravelGalleryPlaceRequest,
   TravelGalleryStateRequest,
@@ -1672,6 +1678,212 @@ def planned_trip(payload: PlannedTripRequest):
   _notify_booking_created(doc)
   logger.info("planned trip dest=%s email=%s", payload.travel_destination, payload.email)
   return {"message": "planned trip saved"}
+
+
+def _happiness_origin() -> str:
+  origin = (FRONTEND_PUBLIC_ORIGIN or "").rstrip("/")
+  if not origin or "localhost" in origin or "127.0.0.1" in origin:
+    return "https://wonderbaboon.com"  # email clients can't load images from a dev machine
+  return origin
+
+
+def _happiness_contact(payload: Any, authorization: Optional[str]) -> Dict[str, Any]:
+  """Logged-in donors use their account details; guests must supply name, email and mobile."""
+  name, email, mobile = payload.name, payload.email, payload.mobile
+  logged_in = False
+  token_payload = decode_token(authorization) if authorization else None
+  if token_payload and token_payload.get("role") == "user":
+    user = mongo_service.find_user_by_email(token_payload.get("email", "")) or {}
+    if user:
+      logged_in = True
+      name = user.get("name") or name
+      email = user.get("email") or email
+      mobile = user.get("mobile") or mobile
+  missing = [label for label, v in (("name", name), ("email", email), ("mobile number", mobile)) if not v]
+  if missing:
+    raise HTTPException(status_code=400, detail=f"please enter your {', '.join(missing)}")
+  return {"name": str(name), "email": str(email).lower(), "mobile": str(mobile), "logged_in": logged_in}
+
+
+def _notify_happiness(subject: str, lines: List[str]) -> None:
+  if BOOKING_NOTIFY_EMAIL:
+    _run_email_background(email_service.send, BOOKING_NOTIFY_EMAIL, subject, "\n".join(lines))
+
+
+@app.post("/api/happiness/create-order")
+def happiness_create_order(
+  payload: HappinessOrderRequest,
+  authorization: Optional[str] = Header(default=None),
+):
+  if not razorpay_enabled():
+    raise HTTPException(status_code=503, detail="online payment is not configured")
+  mongo_service.ensure_ready()
+  contact = _happiness_contact(payload, authorization)
+  line_items = [
+    {
+      "slug": slug,
+      "label": HAPPINESS_ITEM_LABELS[slug],
+      "qty": qty,
+      "unitPriceInr": HAPPINESS_ITEM_PRICES[slug],
+      "totalInr": qty * HAPPINESS_ITEM_PRICES[slug],
+    }
+    for slug, qty in payload.items.items()
+  ]
+  total_inr = sum(item["totalInr"] for item in line_items)
+  amount_paise = max(MIN_AMOUNT_PAISE, total_inr * 100)
+  try:
+    order = razorpay_create_order(
+      amount_paise,
+      receipt=f"hp_{uuid.uuid4().hex[:20]}",
+      notes={"flow": "happiness_project"},
+    )
+  except (RazorpayOrderError, ValueError) as error:
+    logger.error("happiness create-order failed: %s", error, exc_info=True)
+    raise HTTPException(
+      status_code=500,
+      detail=_public_payment_error(error, "Could not create the payment order. Please try again."),
+    ) from error
+  order_id = str(order.get("id") or "").strip()
+  if not order_id:
+    raise HTTPException(status_code=502, detail="could not create payment order")
+  mongo_service.insert_happiness_doc(
+    {
+      "kind": "gift_order",
+      "name": contact["name"],
+      "email": contact["email"],
+      "mobile": contact["mobile"],
+      "loggedIn": contact["logged_in"],
+      "items": line_items,
+      "totalInr": total_inr,
+      "razorpayOrderId": order_id,
+      "payment": "unpaid",
+      "createdAt": datetime.utcnow(),
+    }
+  )
+  logger.info("happiness order created order=%s total_inr=%s", order_id, total_inr)
+  return {
+    "order_id": order_id,
+    "amount": int(order.get("amount") or amount_paise),
+    "currency": "INR",
+    "key_id": RAZORPAY_KEY_ID,
+    "total_inr": total_inr,
+  }
+
+
+@app.post("/api/happiness/verify")
+def happiness_verify(payload: HappinessVerifyRequest):
+  if not razorpay_enabled():
+    raise HTTPException(status_code=503, detail="online payment is not configured")
+  order_id = payload.razorpay_order_id.strip()
+  payment_id = payload.razorpay_payment_id.strip()
+  if not verify_payment_signature(order_id, payment_id, payload.razorpay_signature):
+    raise HTTPException(
+      status_code=400,
+      detail="payment verification failed — contact Wonder Baboon with your payment reference",
+    )
+  mongo_service.ensure_ready()
+  doc = mongo_service.find_happiness_order(order_id)
+  if not doc:
+    raise HTTPException(status_code=404, detail="order not found")
+  if doc.get("payment") != "paid":
+    mongo_service.mark_happiness_order_paid(order_id, payment_id)
+    mongo_service.upsert_happiness_donor(
+      name=str(doc.get("name") or ""),
+      email=str(doc.get("email") or ""),
+      mobile=str(doc.get("mobile") or ""),
+      logged_in=bool(doc.get("loggedIn")),
+      gift={
+        "orderId": order_id,
+        "paymentId": payment_id,
+        "items": doc.get("items") or [],
+        "totalInr": int(doc.get("totalInr") or 0),
+        "paidAt": datetime.utcnow(),
+      },
+    )
+    items_text = [f"  {i['qty']} x {i['label']} = {_inr_label(i['totalInr'])}" for i in doc.get("items", [])]
+    _notify_happiness(
+      f"[Wonder Baboon] Happiness Project gift — {_inr_label(doc.get('totalInr', 0))}",
+      [
+        "A new Happiness Project gift was paid.",
+        "",
+        f"Name:     {doc.get('name')}",
+        f"Email:    {doc.get('email')}",
+        f"Mobile:   {doc.get('mobile')}",
+        "Gifts:",
+        *items_text,
+        f"Total:    {_inr_label(doc.get('totalInr', 0))}",
+        f"Order:    {order_id}",
+        f"Payment:  {payment_id}",
+      ],
+    )
+    if doc.get("email"):
+      _run_email_background(
+        email_service.notify_happiness_gift_donor,
+        doc["email"],
+        origin=_happiness_origin(),
+        name=str(doc.get("name") or ""),
+        items=doc.get("items") or [],
+        total_inr=int(doc.get("totalInr") or 0),
+        payment_id=payment_id,
+      )
+  logger.info("happiness order paid order=%s payment=%s", order_id, payment_id)
+  return {"message": "thank you", "total_inr": doc.get("totalInr")}
+
+
+@app.post("/api/happiness/donate-toys")
+def happiness_donate_toys(
+  payload: ToyDonationRequest,
+  authorization: Optional[str] = Header(default=None),
+):
+  mongo_service.ensure_ready()
+  contact = _happiness_contact(payload, authorization)
+  if mongo_service.find_toy_donation(contact["email"], contact["mobile"]):
+    raise HTTPException(
+      status_code=409,
+      detail="We already have a toy pickup request for this email or mobile number. Our team will contact you soon.",
+    )
+  now = datetime.utcnow()
+  doc = {
+    "kind": "toy_donation",
+    "name": contact["name"],
+    "email": contact["email"],
+    "mobile": contact["mobile"],
+    "loggedIn": contact["logged_in"],
+    "address": payload.address,
+    "note": payload.note,
+    "status": "new",
+    "createdAt": now,
+  }
+  donation_id = mongo_service.insert_happiness_doc(doc)
+  mongo_service.upsert_happiness_donor(
+    name=contact["name"],
+    email=contact["email"],
+    mobile=contact["mobile"],
+    logged_in=contact["logged_in"],
+    toy={"donationId": donation_id, "address": payload.address, "status": "new", "requestedAt": now},
+  )
+  _notify_happiness(
+    "[Wonder Baboon] Toy donation pickup request",
+    [
+      "Someone wants to donate their old toys.",
+      "",
+      f"Name:     {contact['name']}",
+      f"Email:    {contact['email']}",
+      f"Mobile:   {contact['mobile']}",
+      f"Address:  {payload.address}",
+      f"Note:     {payload.note or '—'}",
+      f"ID:       {donation_id}",
+    ],
+  )
+  _run_email_background(
+    email_service.notify_toy_donor,
+    contact["email"],
+    origin=_happiness_origin(),
+    name=contact["name"],
+    address=payload.address,
+  )
+  logger.info("toy donation saved id=%s", donation_id)
+  return {"message": "donation request saved"}
 
 
 @app.get("/api/admin/stats")

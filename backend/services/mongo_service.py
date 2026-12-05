@@ -116,6 +116,65 @@ class MongoService:
   def travel_gallery_collection(self) -> Collection:
     return self.db[TRAVEL_GALLERY_COLLECTION]
 
+  @property
+  def happiness_collection(self) -> Collection:
+    return self.db["happiness_project"]
+
+  def insert_happiness_doc(self, doc: dict) -> str:
+    return str(self.happiness_collection.insert_one(doc).inserted_id)
+
+  def find_happiness_order(self, order_id: str) -> Optional[dict]:
+    return self.happiness_collection.find_one({"kind": "gift_order", "razorpayOrderId": order_id})
+
+  @property
+  def happiness_donors_collection(self) -> Collection:
+    return self.db["happiness_donors"]
+
+  def find_toy_donation(self, email: str, mobile: str) -> Optional[dict]:
+    return self.happiness_collection.find_one(
+      {"kind": "toy_donation", "$or": [{"email": email}, {"mobile": mobile}]}
+    )
+
+  def upsert_happiness_donor(
+    self,
+    *,
+    name: str,
+    email: str,
+    mobile: str,
+    logged_in: bool,
+    gift: Optional[dict] = None,
+    toy: Optional[dict] = None,
+  ) -> None:
+    """One donor record per person, matched on email or mobile, kept for later outreach."""
+    now = datetime.utcnow()
+    col = self.happiness_donors_collection
+    existing = col.find_one({"$or": [{"email": email}, {"mobile": mobile}]})
+    update: Dict[str, Any] = {
+      "$set": {"name": name, "lastSeenAt": now},
+      "$addToSet": {"emails": email, "mobiles": mobile},
+    }
+    if logged_in:
+      update["$set"]["hasAccount"] = True
+    if gift:
+      update["$push"] = {"giftOrders": gift}
+      update["$inc"] = {"totalGiftedInr": int(gift.get("totalInr") or 0), "giftCount": 1}
+    if toy:
+      update["$set"]["toyDonation"] = toy
+      if toy.get("address"):
+        update["$set"]["address"] = toy["address"]
+    if existing:
+      col.update_one({"_id": existing["_id"]}, update)
+    else:
+      update["$setOnInsert"] = {"firstSeenAt": now}
+      col.update_one({"email": email, "mobile": mobile}, update, upsert=True)
+
+  def mark_happiness_order_paid(self, order_id: str, payment_id: str) -> bool:
+    result = self.happiness_collection.update_one(
+      {"kind": "gift_order", "razorpayOrderId": order_id},
+      {"$set": {"payment": "paid", "razorpayPaymentId": payment_id, "paidAt": datetime.utcnow()}},
+    )
+    return result.matched_count > 0
+
   def seed_defaults(self) -> None:
     self.admin_collection.create_index([("username", ASCENDING)], unique=True)
     self.user_collection.create_index([("email", ASCENDING)], unique=True)
@@ -129,6 +188,11 @@ class MongoService:
     self.otp_collection.create_index([("createdAt", DESCENDING)])
     self.otp_collection.create_index([("expiresAt", ASCENDING)], expireAfterSeconds=0)
     self.travel_gallery_collection.create_index([("id", ASCENDING)], unique=True)
+    self.happiness_donors_collection.create_index([("email", ASCENDING)])
+    self.happiness_donors_collection.create_index([("mobile", ASCENDING)])
+    self.happiness_collection.create_index([("kind", ASCENDING), ("email", ASCENDING)])
+    self.happiness_collection.create_index([("kind", ASCENDING), ("mobile", ASCENDING)])
+    self.happiness_collection.create_index([("razorpayOrderId", ASCENDING)], sparse=True)
     self.travel_gallery_collection.create_index([("sortOrder", ASCENDING)])
     logger.info("Mongo indexes ensured")
 

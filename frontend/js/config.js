@@ -45,6 +45,7 @@ export const ROUTES = {
     campfire: "/the-quibbler",
     ollivanders: "/the-quibbler",
     theQuibbler: "/the-quibbler",
+    happiness: "/happiness-project",
     previous: "/previous-trips",
     profile: "/profile",
     settings: "/settings",

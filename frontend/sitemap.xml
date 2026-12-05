@@ -17,6 +17,12 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://wonderbaboon.com/happiness-project</loc>
+    <lastmod>2026-12-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
     <loc>https://wonderbaboon.com/previous-adventures</loc>
     <lastmod>2026-11-23</lastmod>
     <changefreq>weekly</changefreq>

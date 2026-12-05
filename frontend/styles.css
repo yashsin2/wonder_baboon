@@ -7744,3 +7744,26 @@ section, .container, main { max-width: 100%; }
   padding: 0 4px;
 }
 .travel-style h2::before, .travel-style h2::after { display: inline; white-space: nowrap; }
+
+/* Desktop header: menu button pinned far left, search pinned far right, nav fits between without overlap */
+@media (min-width: 901px) {
+  .site-header { padding-left: 16px; padding-right: 16px; }
+  .header-container { max-width: none; gap: clamp(10px, 1.1vw, 20px); }
+  .header-container > .hamburger-btn,
+  .header-container > .logo,
+  .header-container > .header-right,
+  .header-container > .header-search-drawer { flex-shrink: 0; min-width: auto; }
+  .nav-links { gap: clamp(2px, 0.5vw, 12px); justify-content: safe center; }
+  .nav-links a { padding: 6px clamp(5px, 0.55vw, 10px); font-size: clamp(13px, 0.95vw, 15px); }
+  .header-search-drawer { margin-left: auto; }
+}
+@media (max-width: 1500px) and (min-width: 901px) {
+  .site-header .phone { display: none; }
+  .header-container > .header-right:not(:has(> :not(.phone))) { display: none; }
+}
+@media (max-width: 1280px) and (min-width: 901px) {
+  .wb-search--header { width: 190px; }
+}
+@media (max-width: 1160px) and (min-width: 901px) {
+  .header-search-drawer { display: none; }
+}

@@ -38,6 +38,13 @@
       "kind": "collection",
       "crumb": "The Quibbler"
     },
+    "happiness-project": {
+      "path": "/happiness-project",
+      "title": "The Happiness Project: Give Back, Leave Good Stories | Wonder Baboon",
+      "description": "The Pursuit of Happiness. Gift a drawing kit, a football or a drawing book to a child in the places we travel through, or donate your old toys. Wonder Baboon's Happiness Project.",
+      "kind": "collection",
+      "crumb": "The Happiness Project"
+    },
     "backpackers": {
       "path": "/backpackers",
       "title": "Backpacking Trips in India | Wonder Baboon",

@@ -783,3 +783,81 @@ class BlogReportRequest(BaseModel):
 
 class BlogModerateRequest(BaseModel):
   status: Literal["published", "hidden", "deleted"]
+
+
+HappinessItemSlug = Literal["drawing_kit", "football", "drawing_book"]
+HAPPINESS_ITEM_PRICES: Dict[str, int] = {"drawing_kit": 149, "football": 99, "drawing_book": 99}
+HAPPINESS_ITEM_LABELS: Dict[str, str] = {
+  "drawing_kit": "Drawing kit",
+  "football": "A Football",
+  "drawing_book": "Drawing book",
+}
+
+
+class HappinessContact(BaseModel):
+  """Contact fields are optional: a logged-in donor's details come from their account."""
+
+  name: Optional[str] = Field(default=None, max_length=60)
+  email: Optional[EmailStr] = None
+  mobile: Optional[str] = Field(default=None, max_length=20)
+
+  @field_validator("email", mode="before")
+  @classmethod
+  def blank_email(cls, value: object) -> object:
+    if value is None or (isinstance(value, str) and not value.strip()):
+      return None
+    return value
+
+  @field_validator("name", mode="before")
+  @classmethod
+  def validate_name(cls, value: object) -> Optional[str]:
+    if value is None or not str(value).strip():
+      return None
+    cleaned = sanitize_text(str(value), "name")
+    if len(cleaned) < 2:
+      raise ValueError("please enter your name")
+    return cleaned
+
+  @field_validator("mobile", mode="before")
+  @classmethod
+  def normalize_mobile(cls, value: object) -> Optional[str]:
+    if value is None or not str(value).strip():
+      return None
+    return normalize_indian_mobile(str(value))
+
+
+class HappinessOrderRequest(HappinessContact):
+  items: Dict[HappinessItemSlug, int]
+
+  @field_validator("items")
+  @classmethod
+  def validate_items(cls, value: Dict[str, int]) -> Dict[str, int]:
+    cleaned = {k: int(v) for k, v in value.items() if int(v) > 0}
+    if not cleaned:
+      raise ValueError("please add at least one gift")
+    if any(v > 50 for v in cleaned.values()):
+      raise ValueError("maximum 50 of each gift per order")
+    return cleaned
+
+
+class HappinessVerifyRequest(BaseModel):
+  razorpay_order_id: str = Field(min_length=4, max_length=64)
+  razorpay_payment_id: str = Field(min_length=4, max_length=64)
+  razorpay_signature: str = Field(min_length=10, max_length=256)
+
+
+class ToyDonationRequest(HappinessContact):
+  address: str = Field(min_length=10, max_length=400)
+  note: Optional[str] = Field(default=None, max_length=400)
+
+  @field_validator("address")
+  @classmethod
+  def validate_address(cls, value: str) -> str:
+    return sanitize_text(value, "address")
+
+  @field_validator("note")
+  @classmethod
+  def validate_note(cls, value: Optional[str]) -> Optional[str]:
+    if value is None or not value.strip():
+      return None
+    return sanitize_text(value, "note")
