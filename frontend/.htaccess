@@ -27,6 +27,7 @@
   RewriteRule ^campfire/?$ /the-quibbler [R=301,L,NC]
   RewriteRule ^ollivanders/?$ /the-quibbler [R=301,L,NC]
   RewriteRule ^the-quibbler/?$ the-quibbler.html [L,NC]
+  RewriteRule ^happiness-project/?$ happiness-project.html [L,NC]
   RewriteRule ^profile/?$ profile.html [L,NC]
   RewriteRule ^settings/?$ settings.html [L,NC]
   RewriteRule ^auth/?$ auth.html [L,NC]

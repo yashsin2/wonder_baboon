@@ -37,6 +37,9 @@ def normalize_trip_style(value: Optional[str]) -> str:
   return DEFAULT_TRIP_STYLE
 
 
+HAPPINESS_DB_NAME = "The_Happiness_Project"
+
+
 class MongoService:
   def __init__(self) -> None:
     self._client: Optional[MongoClient] = None
@@ -116,24 +119,37 @@ class MongoService:
   def travel_gallery_collection(self) -> Collection:
     return self.db[TRAVEL_GALLERY_COLLECTION]
 
+  # ---- The Happiness Project: kept in its own database, separate from bookings/users ----
   @property
-  def happiness_collection(self) -> Collection:
-    return self.db["happiness_project"]
+  def happiness_db(self) -> Database:
+    self.ensure_ready()
+    return self._client[HAPPINESS_DB_NAME]  # type: ignore[index]
 
-  def insert_happiness_doc(self, doc: dict) -> str:
-    return str(self.happiness_collection.insert_one(doc).inserted_id)
+  @property
+  def happiness_gift_orders_collection(self) -> Collection:
+    return self.happiness_db["gift_orders"]
 
-  def find_happiness_order(self, order_id: str) -> Optional[dict]:
-    return self.happiness_collection.find_one({"kind": "gift_order", "razorpayOrderId": order_id})
+  @property
+  def happiness_toy_donations_collection(self) -> Collection:
+    return self.happiness_db["toy_donations"]
 
   @property
   def happiness_donors_collection(self) -> Collection:
-    return self.db["happiness_donors"]
+    return self.happiness_db["donors"]
+
+  def insert_happiness_doc(self, doc: dict) -> str:
+    col = (
+      self.happiness_toy_donations_collection
+      if doc.get("kind") == "toy_donation"
+      else self.happiness_gift_orders_collection
+    )
+    return str(col.insert_one(doc).inserted_id)
+
+  def find_happiness_order(self, order_id: str) -> Optional[dict]:
+    return self.happiness_gift_orders_collection.find_one({"razorpayOrderId": order_id})
 
   def find_toy_donation(self, email: str, mobile: str) -> Optional[dict]:
-    return self.happiness_collection.find_one(
-      {"kind": "toy_donation", "$or": [{"email": email}, {"mobile": mobile}]}
-    )
+    return self.happiness_toy_donations_collection.find_one({"$or": [{"email": email}, {"mobile": mobile}]})
 
   def upsert_happiness_donor(
     self,
@@ -169,8 +185,8 @@ class MongoService:
       col.update_one({"email": email, "mobile": mobile}, update, upsert=True)
 
   def mark_happiness_order_paid(self, order_id: str, payment_id: str) -> bool:
-    result = self.happiness_collection.update_one(
-      {"kind": "gift_order", "razorpayOrderId": order_id},
+    result = self.happiness_gift_orders_collection.update_one(
+      {"razorpayOrderId": order_id},
       {"$set": {"payment": "paid", "razorpayPaymentId": payment_id, "paidAt": datetime.utcnow()}},
     )
     return result.matched_count > 0
@@ -190,9 +206,10 @@ class MongoService:
     self.travel_gallery_collection.create_index([("id", ASCENDING)], unique=True)
     self.happiness_donors_collection.create_index([("email", ASCENDING)])
     self.happiness_donors_collection.create_index([("mobile", ASCENDING)])
-    self.happiness_collection.create_index([("kind", ASCENDING), ("email", ASCENDING)])
-    self.happiness_collection.create_index([("kind", ASCENDING), ("mobile", ASCENDING)])
-    self.happiness_collection.create_index([("razorpayOrderId", ASCENDING)], sparse=True)
+    self.happiness_toy_donations_collection.create_index([("email", ASCENDING)])
+    self.happiness_toy_donations_collection.create_index([("mobile", ASCENDING)])
+    self.happiness_gift_orders_collection.create_index([("razorpayOrderId", ASCENDING)], unique=True)
+    self.happiness_gift_orders_collection.create_index([("createdAt", DESCENDING)])
     self.travel_gallery_collection.create_index([("sortOrder", ASCENDING)])
     logger.info("Mongo indexes ensured")
 
