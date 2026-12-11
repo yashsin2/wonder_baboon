@@ -44,6 +44,25 @@ def sanitize_text(value: str, field: str = "value") -> str:
   return cleaned
 
 
+_COMMON_PASSWORD_PARTS = (
+  "password", "passw0rd", "qwerty", "12345678", "123456789", "11111111", "abc12345", "iloveyou",
+  "welcome1", "admin123", "letmein1", "wonderbaboon", "baboon", "india123", "monkey12",
+)
+
+
+def password_strength_error(password: str, email: str = "", name: str = "") -> Optional[str]:
+  """Reject passwords that appear on every attacker's first wordlist."""
+  low = (password or "").lower()
+  if any(part in low for part in _COMMON_PASSWORD_PARTS):
+    return "password is too common; choose something harder to guess"
+  local = (email or "").split("@")[0].lower()
+  if len(local) >= 4 and local in low:
+    return "password must not contain your email"
+  if len(set(low)) < 4:
+    return "password needs more variety"
+  return None
+
+
 def hash_password(password: str) -> str:
   salt = secrets.token_hex(16)
   digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 200000).hex()
@@ -60,8 +79,10 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def create_token(payload: dict) -> str:
-  exp = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRE_HOURS)
-  return jwt.encode({**payload, "exp": exp}, JWT_SECRET, algorithm=JWT_ALGORITHM)
+  now = datetime.now(timezone.utc)
+  exp = now + timedelta(hours=JWT_EXPIRE_HOURS)
+  # iat lets a password reset revoke every token issued before it (see tokensValidAfter).
+  return jwt.encode({**payload, "iat": int(now.timestamp()), "exp": exp}, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
 def decode_token(authorization: Optional[str]) -> Optional[dict]:
@@ -80,6 +101,23 @@ def require_admin(authorization: Optional[str] = Header(default=None)) -> dict:
   payload = decode_token(authorization)
   if not payload or payload.get("role") != "admin":
     raise HTTPException(status_code=403, detail="Admin access required")
+  # The token alone isn't enough: the admin must still exist, and a password rotation kills
+  # every admin token issued before it (a leaked/stolen admin session dies with the old password).
+  from services.mongo_service import mongo_service  # local import: mongo_service imports this module
+
+  mongo_service.ensure_ready()
+  admin = mongo_service.find_admin(str(payload.get("username") or ""))
+  if not admin or not admin.get("password_hash"):
+    raise HTTPException(status_code=403, detail="Admin access required")
+  rotated = admin.get("passwordRotatedAt")
+  if isinstance(rotated, datetime):
+    rotated_ts = int(rotated.replace(tzinfo=timezone.utc).timestamp())
+    try:
+      issued = int(payload.get("iat") or 0)
+    except (TypeError, ValueError):
+      issued = 0
+    if issued < rotated_ts:
+      raise HTTPException(status_code=403, detail="Admin session expired; please log in again")
   return payload
 
 

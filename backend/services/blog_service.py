@@ -281,7 +281,17 @@ def list_followers(author_email: str) -> List[str]:
 def record_upload(email: str, image: Dict[str, Any]) -> None:
   match = IMAGE_URL_RE.search(image["full"])
   if match:
-    _uploads().insert_one({"stem": match.group(1), "userEmail": email, "createdAt": datetime.utcnow()})
+    _uploads().insert_one(
+      {
+        "stem": match.group(1),
+        "userEmail": email,
+        "full": image["full"],
+        "thumb": image["thumb"],
+        "w": image.get("w"),
+        "h": image.get("h"),
+        "createdAt": datetime.utcnow(),
+      }
+    )
 
 
 def discard_upload(email: str, full: str, thumb: str) -> None:
@@ -312,9 +322,22 @@ def _verify_images(email: str, images: List[Any]) -> List[Dict[str, Any]]:
     if stem in seen:
       raise HTTPException(status_code=400, detail="duplicate image")
     seen.add(stem)
-    if not _uploads().find_one({"stem": stem, "userEmail": email}):
+    record = _uploads().find_one({"stem": stem, "userEmail": email})
+    if not record:
       raise HTTPException(status_code=400, detail="image upload expired, please add the photo again")
-    checked.append({"full": img.full, "thumb": img.thumb, "w": img.w, "h": img.h, "caption": img.caption})
+    # Never store client-supplied URLs: only the regex tail was checked, so "https://evil.example/
+    # api/media/blog/..." (tracking pixel / swapped picture) would otherwise pass. Use the server's own.
+    full_url = str(record.get("full") or "")
+    thumb_url = str(record.get("thumb") or "")
+    if not full_url or not thumb_url:
+      if not (img.full.startswith(("https://", "http://")) and img.thumb.startswith(("https://", "http://"))):
+        raise HTTPException(status_code=400, detail="invalid image reference")
+      full_url, thumb_url = img.full, img.thumb
+    elif full_url != img.full or thumb_url != img.thumb:
+      raise HTTPException(status_code=400, detail="invalid image reference")
+    w = record.get("w") if isinstance(record.get("w"), int) else img.w
+    h = record.get("h") if isinstance(record.get("h"), int) else img.h
+    checked.append({"full": full_url, "thumb": thumb_url, "w": w, "h": h, "caption": img.caption})
   return checked
 
 

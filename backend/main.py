@@ -9,10 +9,12 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from auth_utils import (
   create_pending_booking_token,
@@ -22,6 +24,7 @@ from auth_utils import (
   decode_signup_verification_token,
   decode_token,
   hash_password,
+  password_strength_error,
   require_admin,
   sanitize_text,
   verify_password,
@@ -99,6 +102,7 @@ from services.razorpay_service import (
   compute_advance_inr,
   compute_grand_total_inr,
   create_order as razorpay_create_order,
+  fetch_order as razorpay_fetch_order,
   razorpay_enabled,
   reset_client as razorpay_reset_client,
   verify_payment_signature,
@@ -132,28 +136,65 @@ def _public_payment_error(error: Exception, fallback: str) -> str:
 
 _login_failures: Dict[str, List[float]] = {}
 _login_failures_lock = threading.Lock()
-LOGIN_FAIL_MAX = 8
+LOGIN_FAIL_MAX = 8  # per (IP, account)
+LOGIN_FAIL_ACCOUNT_MAX = 40  # per account across ALL IPs (botnet / IP-rotation guessing)
 LOGIN_FAIL_WINDOW = 15 * 60
+_LOGIN_TABLE_MAX = 50000
 
 
-def _login_locked(identifier: str) -> bool:
+def _prune_login_table(now: float) -> None:
+  """Drop expired entries only — never wipe everything (a flood of junk usernames must not
+  reset the lock on the account actually being attacked)."""
+  cutoff = now - LOGIN_FAIL_WINDOW
+  for key in [k for k, v in _login_failures.items() if not v or v[-1] <= cutoff]:
+    _login_failures.pop(key, None)
+  if len(_login_failures) > _LOGIN_TABLE_MAX:
+    # Still full of live junk: evict the oldest per-IP keys, keep account-wide counters.
+    oldest = sorted((v[-1], k) for k, v in _login_failures.items() if not k.startswith("acct|"))
+    for _, key in oldest[: len(_login_failures) - _LOGIN_TABLE_MAX]:
+      _login_failures.pop(key, None)
+
+
+def _recent(key: str, now: float) -> int:
+  hits = [t for t in _login_failures.get(key, []) if t > now - LOGIN_FAIL_WINDOW]
+  if hits:
+    _login_failures[key] = hits
+  else:
+    _login_failures.pop(key, None)
+  return len(hits)
+
+
+def _login_locked(ip_key: str, account: str) -> bool:
   now = time.monotonic()
   with _login_failures_lock:
-    hits = [t for t in _login_failures.get(identifier, []) if t > now - LOGIN_FAIL_WINDOW]
-    _login_failures[identifier] = hits
-    return len(hits) >= LOGIN_FAIL_MAX
+    return _recent(ip_key, now) >= LOGIN_FAIL_MAX or _recent(f"acct|{account}", now) >= LOGIN_FAIL_ACCOUNT_MAX
 
 
-def _login_failed(identifier: str) -> None:
+def _login_failed(ip_key: str, account: str) -> None:
+  now = time.monotonic()
   with _login_failures_lock:
-    if len(_login_failures) > 20000:
-      _login_failures.clear()
-    _login_failures.setdefault(identifier, []).append(time.monotonic())
+    if len(_login_failures) > _LOGIN_TABLE_MAX:
+      _prune_login_table(now)
+    _login_failures.setdefault(ip_key, []).append(now)
+    _login_failures.setdefault(f"acct|{account}", []).append(now)
 
 
-def _login_ok(identifier: str) -> None:
+def _login_ok(ip_key: str) -> None:
   with _login_failures_lock:
-    _login_failures.pop(identifier, None)
+    _login_failures.pop(ip_key, None)
+
+
+# Verifying against this when the account doesn't exist makes "no such user" take as long as
+# "wrong password", so response timing can't be used to discover registered emails / admin names.
+_DUMMY_PASSWORD_HASH = hash_password(uuid.uuid4().hex)
+
+
+def _verified_mobile(user: Optional[dict]) -> Optional[str]:
+  """Mobile numbers are never proven (no SMS step; the mobile-change OTP goes to the email), so
+  anyone could sign up with a stranger's number. Only a verified number may unlock bookings."""
+  if user and user.get("mobileVerified") is True:
+    return user.get("mobile") or None
+  return None
 
 
 def _inr_label(amount: int) -> str:
@@ -588,8 +629,7 @@ async def request_logger(request: Request, call_next):
     declared = int(request.headers.get("content-length") or 0)
   except ValueError:
     declared = 0
-  limit = MAX_UPLOAD_BODY if "/itinerary" in request.url.path or request.url.path.endswith("/photos") else MAX_JSON_BODY
-  if declared > limit:
+  if declared > _body_limit_for(request.url.path):
     return JSONResponse(status_code=413, content={"detail": "request too large"})
   start = time.perf_counter()
   log_extra = {"request_id": rid}
@@ -612,7 +652,11 @@ async def request_logger(request: Request, call_next):
     response.headers.setdefault(key, value)
   if request.url.path.startswith("/api/") and request.url.path not in ("/api/trips", "/api/travel-gallery") and not request.url.path.startswith("/api/media/"):
     response.headers["Cache-Control"] = "no-store"  # never cache account / admin / payment responses
-  elif request.url.path.startswith("/api/media/blog/") and response.status_code == 200:
+  if request.url.path.startswith("/api/media/"):
+    # Even if a hostile file ever landed here, the browser treats it as an inert, sandboxed resource.
+    response.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+  if request.url.path.startswith("/api/media/blog/") and response.status_code == 200:
     response.headers["Cache-Control"] = "public, max-age=31536000, immutable"  # uuid file names never change
   logger.info(
     "%s %s -> %s in %.1fms (client=%s)",
@@ -631,6 +675,57 @@ async def auth_rate_limit_layer(request: Request, call_next):
   return await auth_rate_limit_middleware(request, call_next)
 
 
+def _body_limit_for(path: str) -> int:
+  return MAX_UPLOAD_BODY if "/itinerary" in path or path.endswith("/photos") else MAX_JSON_BODY
+
+
+class BodySizeLimitMiddleware:
+  """Counts the bytes actually received. The Content-Length check above is trivially skipped with
+  `Transfer-Encoding: chunked` (or a lying header) — this stops an endless body from filling RAM/disk."""
+
+  def __init__(self, app):
+    self.app = app
+
+  async def __call__(self, scope, receive, send):
+    if scope.get("type") != "http":
+      await self.app(scope, receive, send)
+      return
+    limit = _body_limit_for(scope.get("path") or "")
+    received = 0
+    overflow = False
+
+    async def limited_receive():
+      nonlocal received, overflow
+      message = await receive()
+      if message.get("type") == "http.request":
+        received += len(message.get("body") or b"")
+        if received > limit:
+          overflow = True
+          raise HTTPException(status_code=413, detail="request too large")
+      return message
+
+    async def guarded_send(message):
+      # Whatever error the framework built from the aborted read, answer with a clear 413.
+      if overflow and message.get("type") == "http.response.start":
+        body = b'{"detail":"request too large"}'
+        await send(
+          {
+            "type": "http.response.start",
+            "status": 413,
+            "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+          }
+        )
+        await send({"type": "http.response.body", "body": body})
+        return
+      if overflow and message.get("type") == "http.response.body":
+        return
+      await send(message)
+
+    await self.app(scope, limited_receive, guarded_send)
+
+
+app.add_middleware(BodySizeLimitMiddleware)
+
 # Added last = outermost: even 413/429/500 answers built by the layers above carry CORS headers,
 # so the browser shows the real error instead of a bare "Failed to fetch".
 app.add_middleware(CORSMiddleware, **_cors_kw)
@@ -643,7 +738,9 @@ app.mount("/api/media", StaticFiles(directory=str(UPLOAD_DIR)), name="media")
 @app.exception_handler(RuntimeError)
 async def mongo_runtime_error_handler(_: Request, exc: RuntimeError):
   logger.error("RuntimeError: %s", exc)
-  return JSONResponse(status_code=503, content={"detail": str(exc)})
+  # Internal error text (DB hosts, driver messages) is for the log only in production.
+  detail = "service temporarily unavailable" if IS_PRODUCTION else str(exc)
+  return JSONResponse(status_code=503, content={"detail": detail})
 
 
 @app.on_event("startup")
@@ -657,6 +754,16 @@ def startup_event() -> None:
     if mongo_service.is_connected():
       mongo_service.seed_defaults()
       blog_service.ensure_indexes()
+      try:
+        # DB-level guarantee that one Razorpay order can never confirm two bookings (race-proof).
+        mongo_service.user_trip_collection.create_index(
+          "razorpayOrderId",
+          name="uniq_razorpay_order",
+          unique=True,
+          partialFilterExpression={"razorpayOrderId": {"$gt": ""}},
+        )
+      except PyMongoError:
+        logger.warning("could not create unique razorpayOrderId index (existing duplicates?)", exc_info=True)
       logger.info("Mongo connected & seeded")
     else:
       logger.warning("Mongo not connected at startup; API will return 503 for DB endpoints")
@@ -706,7 +813,11 @@ def health():
 def request_signup_otp(payload: SignupOtpRequest):
   email = payload.email.lower().strip()
   if mongo_service.find_user_by_email(email):
-    raise HTTPException(status_code=409, detail="user already exists")
+    # Same answer as a new email, so this form can't be used to test who has an account.
+    # The real owner gets a heads-up instead of a code.
+    otp_service.notify_existing_account(email)
+    logger.info("signup OTP requested for existing email=%s", email)
+    return {"message": "verification code sent"}
   ok, message = otp_service.request(email, "signup", email)
   if not ok:
     raise HTTPException(status_code=429 if "wait" in message else 500, detail=message)
@@ -718,7 +829,7 @@ def request_signup_otp(payload: SignupOtpRequest):
 def verify_signup_otp(payload: SignupOtpVerifyRequest):
   email = payload.email.lower().strip()
   if mongo_service.find_user_by_email(email):
-    raise HTTPException(status_code=409, detail="user already exists")
+    raise HTTPException(status_code=400, detail="invalid or expired verification code")
   verified_email = otp_service.verify(email, "signup", payload.otp_code)
   if not verified_email or verified_email.lower() != email:
     raise HTTPException(status_code=400, detail="invalid or expired verification code")
@@ -735,6 +846,9 @@ def signup(payload: UserSignupRequest):
   verified_email = decode_signup_verification_token(payload.verification_token)
   if not verified_email or verified_email.lower() != email:
     raise HTTPException(status_code=400, detail="email verification expired — please verify your email again")
+  weak = password_strength_error(payload.password, email, payload.name)
+  if weak:
+    raise HTTPException(status_code=400, detail=weak)
   if mongo_service.find_user_by_mobile(payload.mobile):
     raise HTTPException(status_code=409, detail="mobile already registered")
   user_doc = {
@@ -758,15 +872,18 @@ def signup(payload: UserSignupRequest):
 @app.post("/api/auth/login")
 def login(payload: UnifiedLoginRequest, request: Request):
   identifier = payload.identifier.strip()
-  # per (visitor, account): stops guessing without letting a stranger lock the real owner out
-  lock_key = f"{client_ip(request)}|{identifier.lower()}"
-  if _login_locked(lock_key):
+  account = identifier.lower()
+  # per (visitor, account) + per account overall: stops guessing from one IP and from many IPs
+  lock_key = f"{client_ip(request)}|{account}"
+  if _login_locked(lock_key, account):
     raise HTTPException(status_code=429, detail="too many failed attempts; try again in 15 minutes")
   if "@" in identifier:
-    email = identifier.lower()
+    email = account
     user = mongo_service.find_user_by_email(email)
-    if not user or not verify_password(payload.password, user.get("password_hash", "")):
-      _login_failed(lock_key)
+    stored = str((user or {}).get("password_hash") or "") or _DUMMY_PASSWORD_HASH
+    password_ok = verify_password(payload.password, stored)
+    if not user or not password_ok:
+      _login_failed(lock_key, account)
       logger.info("login failed email=%s", email)
       raise HTTPException(status_code=401, detail="invalid credentials")
     _login_ok(lock_key)
@@ -774,48 +891,54 @@ def login(payload: UnifiedLoginRequest, request: Request):
     logger.info("login success email=%s", email)
     return {"token": token, "user": {"role": "user", "email": user["email"], "name": user.get("name", "")}}
 
-  username = sanitize_text(identifier, "username")
-  admin = mongo_service.find_admin(username)
-  if not admin:
-    _login_failed(lock_key)
-    logger.info("admin login failed username=%s", username)
+  try:
+    username = sanitize_text(identifier, "username")
+  except ValueError:
+    verify_password(payload.password, _DUMMY_PASSWORD_HASH)
+    _login_failed(lock_key, account)
     raise HTTPException(status_code=401, detail="invalid credentials")
-  if admin.get("password_hash"):
-    valid = verify_password(payload.password, admin["password_hash"])
-  else:
-    valid = hmac.compare_digest(payload.password, str(admin.get("password", "")))
-  if not valid:
-    _login_failed(lock_key)
-    logger.info("admin login bad password username=%s", username)
+  admin = mongo_service.find_admin(username)
+  # Only salted hashes are accepted — legacy plaintext admin passwords are migrated at startup.
+  stored = str((admin or {}).get("password_hash") or "") or _DUMMY_PASSWORD_HASH
+  valid = verify_password(payload.password, stored)
+  if not admin or not admin.get("password_hash") or not valid:
+    _login_failed(lock_key, account)
+    logger.warning("admin login failed username=%s ip=%s", username, client_ip(request))
     raise HTTPException(status_code=401, detail="invalid credentials")
 
   _login_ok(lock_key)
-  token = create_token({"role": "admin", "username": username})
-  logger.info("admin login success username=%s", username)
-  return {"token": token, "user": {"role": "admin", "username": username}}
+  token = create_token({"role": "admin", "username": admin["username"]})
+  logger.info("admin login success username=%s ip=%s", username, client_ip(request))
+  return {"token": token, "user": {"role": "admin", "username": admin["username"]}}
 
 
 @app.post("/api/auth/forgot-password/otp")
 def request_forgot_password_otp(payload: ForgotPasswordOtpRequest):
   email = payload.email.lower().strip()
+  generic = {"message": "if an account exists for this email, a verification code has been sent"}
   if not mongo_service.find_user_by_email(email):
     # Don't reveal whether the account exists.
     logger.info("forgot-password OTP requested for unknown email=%s", email)
-    return {"message": "if an account exists for this email, a verification code has been sent"}
+    return generic
   ok, message = otp_service.request(email, "reset", email)
   if not ok:
-    raise HTTPException(status_code=429 if "wait" in message else 500, detail=message)
-  logger.info("forgot-password OTP requested email=%s", email)
-  return {"message": "if an account exists for this email, a verification code has been sent"}
+    # Throttled / mail failure is only possible for real accounts — answer the same way anyway.
+    logger.info("forgot-password OTP not sent email=%s reason=%s", email, message)
+  else:
+    logger.info("forgot-password OTP requested email=%s", email)
+  return generic
 
 
 @app.post("/api/auth/forgot-password/reset")
 def reset_password(payload: ResetPasswordRequest):
   email = payload.email.lower().strip()
+  weak = password_strength_error(payload.new_password, email)
+  if weak:  # checked first so a weak choice doesn't burn the single-use code
+    raise HTTPException(status_code=400, detail=weak)
   verified_email = otp_service.verify(email, "reset", payload.otp_code)
   if not verified_email or verified_email.lower() != email:
     raise HTTPException(status_code=400, detail="invalid or expired verification code")
-  if not mongo_service.update_user_password(email, hash_password(payload.new_password)):
+  if not mongo_service.update_user_password_and_revoke(email, hash_password(payload.new_password)):
     raise HTTPException(status_code=404, detail="user not found")
   logger.info("password reset success email=%s", email)
   return {"message": "password reset; please log in with your new password"}
@@ -825,6 +948,17 @@ def _require_user(authorization: Optional[str]) -> dict:
   token_payload = decode_token(authorization)
   if not token_payload or token_payload.get("role") != "user":
     raise HTTPException(status_code=401, detail="user login required")
+  # Tokens issued before the last password reset are dead (stolen-session protection).
+  mongo_service.ensure_ready()
+  user = mongo_service.find_user_by_email(str(token_payload.get("email") or ""))
+  if user:
+    try:
+      valid_after = int(user.get("tokensValidAfter") or 0)
+      issued_at = int(token_payload.get("iat") or 0)
+    except (TypeError, ValueError):
+      valid_after, issued_at = 1, 0
+    if valid_after and issued_at < valid_after:
+      raise HTTPException(status_code=401, detail="session expired; please log in again")
   return token_payload
 
 
@@ -955,7 +1089,7 @@ def razorpay_create_order_endpoint(
     user = mongo_service.find_user_by_email(token_payload.get("email", ""))
     if not user:
       raise HTTPException(status_code=404, detail="user not found")
-    if not _viewer_can_pay_booking(booking, user.get("email", ""), user.get("mobile")):
+    if not _viewer_can_pay_booking(booking, user.get("email", ""), _verified_mobile(user)):
       raise HTTPException(status_code=403, detail="not your booking")
     if payment_state == "paid":
       raise HTTPException(status_code=400, detail="This booking is already fully paid.")
@@ -1221,11 +1355,58 @@ def razorpay_verify_endpoint(
       )
     doc = decode_pending_booking_token(pending_token)
     mongo_service.ensure_ready()
+    # Replay guard: one Razorpay order can create at most one booking.
+    existing = mongo_service.find_booking_by_razorpay_order_id(order_id)
+    if existing:
+      if str(existing.get("razorpayPaymentId") or "").strip() == payment_id:
+        return {
+          "message": "payment already recorded",
+          "booking_id": str(existing.get("_id", "")),
+          "payment": str(existing.get("payment") or "advance_paid"),
+          "package_total_inr": int(existing.get("packageTotalInr") or 0),
+          "advance_payment_inr": int(existing.get("advancePaymentInr") or 0),
+          "balance_due_inr": int(existing.get("balanceDueInr") or 0),
+        }
+      logger.warning("verify-payment pending replay blocked order=%s payment=%s", order_id, payment_id)
+      raise HTTPException(status_code=409, detail="this payment order was already used")
     package_total = mongo_service.package_total_inr_for_booking(doc, None)
     if package_total is None:
       raise HTTPException(status_code=400, detail="could not determine package total")
     breakdown = _payment_breakdown_for_kind(package_total, payload.payment_kind)
     advance_inr, amount_paise = breakdown["pay_now_inr"], breakdown["amount_paise"]
+    # The signature only proves *some* order was paid. Bind it to THIS booking session and amount,
+    # otherwise a cheap order (or an advance) could be replayed to confirm an expensive / "full" booking.
+    order = razorpay_fetch_order(order_id)
+    if not order:
+      raise HTTPException(
+        status_code=502,
+        detail="could not confirm the payment with the gateway — please retry or contact Wonder Baboon with your payment reference",
+      )
+    notes = order.get("notes") if isinstance(order.get("notes"), dict) else {}
+    expected_receipt = f"pend_{hashlib.sha256(pending_token.encode()).hexdigest()[:20]}"
+    order_kind = str(notes.get("payment_kind") or "")
+    try:
+      order_amount = int(order.get("amount") or 0)
+    except (TypeError, ValueError):
+      order_amount = 0
+    if (
+      str(order.get("receipt") or "") != expected_receipt
+      or order_amount != int(amount_paise)
+      or order_kind != payload.payment_kind
+    ):
+      logger.warning(
+        "verify-payment pending order mismatch order=%s receipt_ok=%s amount=%s expected=%s kind=%s/%s",
+        order_id,
+        str(order.get("receipt") or "") == expected_receipt,
+        order_amount,
+        amount_paise,
+        order_kind,
+        payload.payment_kind,
+      )
+      raise HTTPException(
+        status_code=400,
+        detail="payment does not match this booking — contact Wonder Baboon with your payment reference",
+      )
     doc["confirmed"] = False
     doc["requiresOnlineAdvance"] = True
     doc["razorpayOrderId"] = order_id
@@ -1235,7 +1416,10 @@ def razorpay_verify_endpoint(
     doc["razorpayAmountPaise"] = int(amount_paise)
     doc["razorpayPaymentKind"] = payload.payment_kind
     doc["razorpayPaymentId"] = payment_id
-    booking_id = mongo_service.insert_booking(doc)
+    try:
+      booking_id = mongo_service.insert_booking(doc)
+    except DuplicateKeyError:
+      raise HTTPException(status_code=409, detail="this payment order was already used") from None
     mongo_service.set_booking_razorpay_payment_refs(booking_id, payment_id)
     result = _admin_confirm_booking_payment(booking_id, advance_inr, None)
     result["booking_id"] = booking_id
@@ -1266,7 +1450,7 @@ def razorpay_verify_endpoint(
     user = mongo_service.find_user_by_email(token_payload.get("email", ""))
     if not user:
       raise HTTPException(status_code=404, detail="user not found")
-    if not _viewer_can_pay_booking(booking, user.get("email", ""), user.get("mobile")):
+    if not _viewer_can_pay_booking(booking, user.get("email", ""), _verified_mobile(user)):
       raise HTTPException(status_code=403, detail="not your booking")
     if booking.get("payment") == "paid":
       logger.info("verify-payment balance already fully paid booking=%s", booking_id)
@@ -1280,7 +1464,7 @@ def razorpay_verify_endpoint(
     if booking.get("payment") != "advance_paid":
       raise HTTPException(status_code=400, detail="no balance payment is due for this booking")
     stored_order = str(booking.get("razorpayOrderId") or "").strip()
-    if stored_order and stored_order != order_id:
+    if not stored_order or stored_order != order_id:
       logger.warning(
         "verify-payment balance order mismatch booking=%s stored=%s paid=%s",
         booking_id,
@@ -1368,7 +1552,9 @@ def razorpay_verify_endpoint(
   if booking.get("payment") == "paid":
     raise HTTPException(status_code=400, detail="this booking is already fully paid")
   stored_order = str(booking.get("razorpayOrderId") or "").strip()
-  if stored_order and stored_order != order_id:
+  # An order must have been created by us for this booking — otherwise any other paid order's
+  # signature could be replayed here to confirm a booking that was never paid.
+  if not stored_order or stored_order != order_id:
     logger.warning(
       "verify-payment order mismatch booking=%s stored=%s paid=%s",
       booking_id,
@@ -1559,8 +1745,7 @@ def get_user_bookings(authorization: Optional[str] = Header(default=None)):
   token_payload = _require_user(authorization)
   email = token_payload.get("email", "")
   user = mongo_service.find_user_by_email(email)
-  mobile = (user.get("mobile") if user else None) or None
-  return {"bookings": mongo_service.list_user_bookings(email, mobile)}
+  return {"bookings": mongo_service.list_user_bookings(email, _verified_mobile(user))}
 
 
 @app.patch("/api/user/bookings/{booking_id}/members")
@@ -1578,7 +1763,7 @@ def user_add_booking_members(
   booking = mongo_service.find_booking_by_id(booking_id)
   if not booking:
     raise HTTPException(status_code=404, detail="booking not found")
-  if not _booking_belongs_to_user(booking, email, user.get("mobile")):
+  if not _booking_belongs_to_user(booking, email, _verified_mobile(user)):
     raise HTTPException(status_code=403, detail="not your booking")
   if booking.get("payment") == "paid":
     raise HTTPException(
@@ -1977,13 +2162,13 @@ async def admin_upload_trip_itinerary(
   filename = (file.filename or "").strip()
   if not filename.lower().endswith(".pdf"):
     raise HTTPException(status_code=400, detail="Upload a PDF file (.pdf)")
-  data = await file.read()
-  if len(data) > 5 * 1024 * 1024:
+  data = await _read_upload_capped(file, 5 * 1024 * 1024)
+  if data is None:
     raise HTTPException(status_code=400, detail="PDF must be 5MB or smaller")
   if not data.startswith(b"%PDF-"):
     raise HTTPException(status_code=400, detail="That file is not a valid PDF")
   try:
-    html_fragment = pdf_bytes_to_itinerary_html(data)
+    html_fragment = await run_in_threadpool(pdf_bytes_to_itinerary_html, data)
   except ValueError as exc:
     raise HTTPException(status_code=400, detail=str(exc)) from exc
   if not mongo_service.set_trip_itinerary_html(trip_id, html_fragment):
@@ -2018,6 +2203,15 @@ def admin_set_trip_stays(
 
 
 GALLERY_IMAGE_EXTS = {"jpg", "jpeg", "png", "webp", "gif"}
+GALLERY_MAX_BYTES = 8 * 1024 * 1024
+
+
+async def _read_upload_capped(file: UploadFile, max_bytes: int) -> Optional[bytes]:
+  """Read at most max_bytes (+1 to detect overflow) so a huge part never lands fully in memory."""
+  data = await file.read(max_bytes + 1)
+  if len(data) > max_bytes:
+    return None
+  return data
 
 
 def _looks_like_image(data: bytes, ext: str) -> bool:
@@ -2153,11 +2347,16 @@ async def admin_upload_gallery_visit_photos(
     ext = original.rsplit(".", 1)[-1].lower() if "." in original else ""
     if ext not in GALLERY_IMAGE_EXTS:
       raise HTTPException(status_code=400, detail=f"{original or 'file'}: upload JPG, PNG, WEBP or GIF")
-    data = await file.read()
-    if len(data) > 8 * 1024 * 1024:
+    data = await _read_upload_capped(file, GALLERY_MAX_BYTES)
+    if data is None:
       raise HTTPException(status_code=400, detail=f"{original}: image must be 8MB or smaller")
     if not _looks_like_image(data, ext):
       raise HTTPException(status_code=400, detail=f"{original}: file is not a valid {ext.upper()} image")
+    try:
+      # Re-encode from decoded pixels: drops polyglot payloads, EXIF/GPS and malformed chunks.
+      data = await run_in_threadpool(image_service.sanitize_gallery_image, data, ext, GALLERY_MAX_BYTES)
+    except image_service.ImageRejected as error:
+      raise HTTPException(status_code=400, detail=f"{original}: {error}")
     stem = re.sub(r"[^a-zA-Z0-9_-]", "_", original.rsplit(".", 1)[0])[:48] or "photo"
     filename = f"{stem}-{uuid.uuid4().hex[:8]}.{ext}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -2235,9 +2434,11 @@ async def blog_upload_photos(
   images = []
   for file in files:
     blog_service.check_rate("photo", email)
-    data = await file.read()
+    data = await _read_upload_capped(file, image_service.MAX_UPLOAD_BYTES)
+    if data is None:
+      raise HTTPException(status_code=400, detail=f"{file.filename or 'photo'}: image must be 20MB or smaller")
     try:
-      image = image_service.process_and_store(data, origin)
+      image = await run_in_threadpool(image_service.process_and_store, data, origin)
     except image_service.ImageRejected as error:
       raise HTTPException(status_code=400, detail=f"{file.filename or 'photo'}: {error}")
     blog_service.record_upload(email, image)

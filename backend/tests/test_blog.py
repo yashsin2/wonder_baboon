@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import main  # noqa: E402
-from auth_utils import create_token  # noqa: E402
+from auth_utils import create_token, hash_password  # noqa: E402
 from services import blog_service  # noqa: E402
 from services.mongo_service import mongo_service  # noqa: E402
 
@@ -34,6 +34,8 @@ def client():
   blog_service._rate_hits.clear()
   for email, name in (("asha@example.com", "Asha R."), ("kabir@example.com", "Kabir M."), ("meera@example.com", "Meera T.")):
     mongo_service.user_collection.insert_one({"email": email, "name": name, "mobile": email})
+  # Admin tokens are only honoured for an admin that really exists (see require_admin).
+  mongo_service.admin_collection.insert_one({"username": "admin", "password_hash": hash_password("Test-Admin-Pw1")})
   return TestClient(main.app)
 
 

@@ -2,11 +2,12 @@ import io
 import logging
 import time
 import uuid
+import warnings
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 
 from config import UPLOAD_DIR
 
@@ -41,6 +42,8 @@ THUMB_EDGE = 600
 ALLOWED_FORMATS = {"JPEG", "MPO", "PNG", "WEBP"} | ({"HEIF"} if _HEIF_AVAILABLE else set())
 
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+# Pillow only *warns* between 1x and 2x MAX_IMAGE_PIXELS; make that a hard rejection too.
+warnings.simplefilter("error", Image.DecompressionBombWarning)
 
 
 class ImageRejected(ValueError):
@@ -68,7 +71,7 @@ def process_and_store(data: bytes, public_origin: str) -> Dict[str, Any]:
     img.load()
   except ImageRejected:
     raise
-  except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, ValueError):
+  except (UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError, ValueError, EOFError):
     raise ImageRejected("file is not a valid image")
 
   # exif_transpose bakes the camera rotation into the pixels; re-encoding then drops all EXIF/GPS.
@@ -91,6 +94,77 @@ def process_and_store(data: bytes, public_origin: str) -> Dict[str, Any]:
   (folder / f"{stem}_thumb.webp").write_bytes(thumb_bytes)
   base = f"{public_origin}/api/media/{rel_dir.as_posix()}/{stem}"
   return {"full": f"{base}_full.webp", "thumb": f"{base}_thumb.webp", "w": out_w, "h": out_h}
+
+
+_GALLERY_FORMATS = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "webp": "WEBP", "gif": "GIF"}
+_GALLERY_DECODE_OK = {"JPEG": {"JPEG", "MPO"}, "PNG": {"PNG"}, "WEBP": {"WEBP"}, "GIF": {"GIF"}}
+MAX_GALLERY_FRAMES = 300
+
+
+def sanitize_gallery_image(data: bytes, ext: str, max_bytes: int) -> bytes:
+  """Fully decode and re-encode an uploaded gallery photo.
+
+  Magic bytes alone can be faked: a file can start with a valid JPEG/GIF header and carry an HTML,
+  script, ZIP or exploit payload after it (a "polyglot"). Re-encoding from decoded pixels keeps only
+  the picture — any trailing payload, EXIF/GPS metadata, ICC tricks or malformed chunks are dropped.
+  """
+  target = _GALLERY_FORMATS.get((ext or "").lower())
+  if not target:
+    raise ImageRejected("upload JPG, PNG, WEBP or GIF")
+  if not data or len(data) > max_bytes:
+    raise ImageRejected("image is empty or too large")
+  try:
+    probe = Image.open(io.BytesIO(data))
+    if probe.format not in _GALLERY_DECODE_OK[target]:
+      raise ImageRejected("file content does not match its extension")
+    probe.verify()
+    img = Image.open(io.BytesIO(data))
+    img.load()
+  except ImageRejected:
+    raise
+  except (UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError, ValueError, EOFError):
+    raise ImageRejected("file is not a valid image")
+
+  buf = io.BytesIO()
+  try:
+    if target == "GIF":
+      frames = []
+      durations = []
+      for index, frame in enumerate(ImageSequence.Iterator(img)):
+        if index >= MAX_GALLERY_FRAMES:
+          break
+        frames.append(frame.convert("RGBA"))
+        durations.append(int(frame.info.get("duration", 100) or 100))
+      if not frames:
+        raise ImageRejected("file is not a valid image")
+      frames[0].save(
+        buf,
+        format="GIF",
+        save_all=len(frames) > 1,
+        append_images=frames[1:],
+        duration=durations if len(frames) > 1 else durations[0],
+        loop=0,
+        disposal=2,
+      )
+    else:
+      img = ImageOps.exif_transpose(img)
+      if target == "JPEG":
+        img = img.convert("RGB")
+        img.save(buf, format="JPEG", quality=90, optimize=True)
+      elif target == "PNG":
+        if img.mode not in ("RGB", "RGBA", "L", "LA"):
+          img = img.convert("RGBA")
+        img.save(buf, format="PNG", optimize=True)
+      else:
+        if img.mode not in ("RGB", "RGBA"):
+          img = img.convert("RGBA")
+        img.save(buf, format="WEBP", quality=90, method=4)
+  except ImageRejected:
+    raise
+  except (OSError, ValueError) as error:
+    logger.warning("gallery image re-encode failed: %s", error)
+    raise ImageRejected("file is not a valid image")
+  return buf.getvalue()
 
 
 def _local_path(url: str) -> Optional[Path]:

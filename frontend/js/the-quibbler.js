@@ -218,7 +218,7 @@ function postHtml(p) {
          <button type="button" role="menuitem" class="cf-menu-item cf-menu-item--danger" data-act="delete">🗑️ Delete</button>
        </div>`
         : `<span class="cf-head-spacer"></span>
-       <button type="button" class="cf-bell-btn${p.followingAuthor ? " is-on" : ""}" data-act="follow" aria-pressed="${p.followingAuthor}" aria-label="${p.followingAuthor ? `Following ${p.authorName}` : `Follow ${p.authorName} for new stories`}" title="${p.followingAuthor ? "Following — get an email on their next story" : "Get an email when they post"}">${ICON.bell}</button>`;
+       <button type="button" class="cf-bell-btn${p.followingAuthor ? " is-on" : ""}" data-act="follow" aria-pressed="${p.followingAuthor}" aria-label="${p.followingAuthor ? `Following ${esc(p.authorName)}` : `Follow ${esc(p.authorName)} for new stories`}" title="${p.followingAuthor ? "Following — get an email on their next story" : "Get an email when they post"}">${ICON.bell}</button>`;
     return `<article class="cf-post" data-id="${esc(p.id)}">
     <div class="cf-avatar cf-avatar--sm" aria-hidden="true">${esc((p.authorName || "?").charAt(0).toUpperCase())}</div>
     <div class="cf-post-main">
@@ -596,7 +596,7 @@ async function openReader(id, opts = {}) {
       <button type="button" class="cf-act cf-act--like${p.likedByMe ? " is-on" : ""}" data-r="like" aria-pressed="${p.likedByMe}">${ICON.heart}<span>${num(p.likeCount)}</span></button>
       <button type="button" class="cf-act cf-act--save${p.savedByMe ? " is-on" : ""}" data-r="save" aria-pressed="${p.savedByMe}" aria-label="Save">${ICON.save}</button>
       <button type="button" class="cf-act" data-r="share" aria-label="Share">${ICON.share}</button>
-      ${!p.mine ? `<button type="button" class="cf-bell-btn${p.followingAuthor ? " is-on" : ""}" data-r="follow" aria-pressed="${p.followingAuthor}" aria-label="${p.followingAuthor ? `Following ${p.authorName}` : `Follow ${p.authorName}`}" title="${p.followingAuthor ? "Following — get an email on their next story" : "Get an email when they post"}">${ICON.bell}</button>` : ""}
+      ${!p.mine ? `<button type="button" class="cf-bell-btn${p.followingAuthor ? " is-on" : ""}" data-r="follow" aria-pressed="${p.followingAuthor}" aria-label="${p.followingAuthor ? `Following ${esc(p.authorName)}` : `Follow ${esc(p.authorName)}`}" title="${p.followingAuthor ? "Following — get an email on their next story" : "Get an email when they post"}">${ICON.bell}</button>` : ""}
       <span class="cf-spacer"></span>
       ${p.mine || isAdmin() ? `<button type="button" class="cf-link-btn" data-r="delete">Delete story</button>` : `<button type="button" class="cf-link-btn" data-r="report">Report</button>`}`;
     };

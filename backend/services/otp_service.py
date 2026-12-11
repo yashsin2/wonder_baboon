@@ -2,6 +2,9 @@ import hashlib
 import hmac
 import logging
 import secrets
+import threading
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 
@@ -10,6 +13,29 @@ from services.email_service import email_service
 from services.mongo_service import mongo_service
 
 logger = logging.getLogger(__name__)
+
+MAX_OTP_ATTEMPTS = 5
+# Per destination inbox, whatever IP the requests come from: stops email-bombing a victim and caps
+# how many fresh codes (x5 guesses each) an attacker can burn through per hour on one account.
+MAX_EMAILS_PER_HOUR = 5
+_sent: dict = defaultdict(deque)
+_sent_lock = threading.Lock()
+
+
+def _inbox_quota_ok(target: str) -> bool:
+  now = time.monotonic()
+  key = (target or "").strip().lower()
+  with _sent_lock:
+    if len(_sent) > 50000:
+      for k in [k for k, v in _sent.items() if not v or v[-1] < now - 3600]:
+        _sent.pop(k, None)
+    hits = _sent[key]
+    while hits and hits[0] < now - 3600:
+      hits.popleft()
+    if len(hits) >= MAX_EMAILS_PER_HOUR:
+      return False
+    hits.append(now)
+    return True
 
 
 def _hash_code(code: str, salt: str) -> str:
@@ -36,6 +62,11 @@ class OtpService:
       )
       logger.info("OTP rate-limited for %s/%s (retry in %ss)", user_email, kind, remaining)
       return False, f"please wait {remaining}s before requesting another code"
+
+    target_inbox = new_value if kind in ("email", "signup") else user_email
+    if not _inbox_quota_ok(target_inbox) or not _inbox_quota_ok(f"acct:{user_email}:{kind}"):
+      logger.warning("OTP hourly cap reached for %s/%s", user_email, kind)
+      return False, "too many codes requested; please wait before trying again"
 
     code = f"{secrets.randbelow(1_000_000):06d}"
     salt = secrets.token_hex(8)
@@ -70,6 +101,20 @@ class OtpService:
     logger.info("OTP issued for %s/%s -> %s", user_email, kind, target)
     return True, "verification code sent"
 
+  def notify_existing_account(self, email: str) -> None:
+    """Someone tried to sign up with an email that already has an account: tell the owner
+    (rate-limited like codes), without revealing anything to the person who asked."""
+    if not _inbox_quota_ok(email):
+      return
+    body = (
+      "Hi,\n\nSomeone (hopefully you) tried to create a Wonder Baboon account with this email, "
+      "but you already have one.\n\nJust log in — or use 'Forgot password' if you can't remember it. "
+      "If this wasn't you, you can ignore this email; your account is unchanged.\n\n— Wonder Baboon"
+    )
+    # Sent inline (not in the background) so this path takes as long as sending a real code —
+    # otherwise response time alone would reveal which emails are registered.
+    email_service.send(email, "You already have a Wonder Baboon account", body)
+
   def verify(self, user_email: str, kind: str, code: str) -> Optional[str]:
     """Returns new_value to apply if valid, else None."""
     now = datetime.now(timezone.utc)
@@ -86,17 +131,18 @@ class OtpService:
     if expires < now:
       logger.info("OTP expired for %s/%s", user_email, kind)
       return None
-    if otp.get("attempts", 0) >= 5:
+    if otp.get("attempts", 0) >= MAX_OTP_ATTEMPTS or not mongo_service.reserve_otp_attempt(otp["_id"], MAX_OTP_ATTEMPTS):
       logger.warning("OTP attempt limit reached for %s/%s", user_email, kind)
       return None
 
     expected = _hash_code(str(code).strip(), otp["salt"])
     if not hmac.compare_digest(expected, otp["codeHash"]):
-      mongo_service.increment_otp_attempts(otp["_id"])
       logger.info("OTP mismatch for %s/%s", user_email, kind)
       return None
 
-    mongo_service.consume_otp(otp["_id"])
+    if not mongo_service.consume_otp_once(otp["_id"]):
+      logger.info("OTP already consumed (race) for %s/%s", user_email, kind)
+      return None
     logger.info("OTP verified for %s/%s", user_email, kind)
     return otp.get("newValue")
 

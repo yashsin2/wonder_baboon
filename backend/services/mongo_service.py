@@ -1,3 +1,4 @@
+import time
 import json
 import logging
 import re
@@ -13,7 +14,7 @@ from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from auth_utils import hash_password
+from auth_utils import hash_password, verify_password
 from config import (
   ADMIN_PASSWORD,
   ADMIN_USERNAME,
@@ -216,14 +217,7 @@ class MongoService:
     self.backfill_booking_payment()
     self._init_travel_gallery()
 
-    if not self.admin_collection.find_one({"username": ADMIN_USERNAME}):
-      self.admin_collection.insert_one(
-        {
-          "username": ADMIN_USERNAME,
-          "password_hash": hash_password(ADMIN_PASSWORD),
-          "createdAt": datetime.utcnow(),
-        }
-      )
+    self._sync_admin_credentials()
 
     if self.add_trip_collection.count_documents({}) == 0:
       self.add_trip_collection.insert_many(
@@ -281,6 +275,28 @@ class MongoService:
           },
         ]
       )
+
+  def _sync_admin_credentials(self) -> None:
+    """ADMIN_PASSWORD in .env is the source of truth. Previously the hash was written only once,
+    so rotating the password in .env silently left the OLD password working forever."""
+    admin = self.admin_collection.find_one({"username": ADMIN_USERNAME})
+    if not admin:
+      self.admin_collection.insert_one(
+        {"username": ADMIN_USERNAME, "password_hash": hash_password(ADMIN_PASSWORD), "createdAt": datetime.utcnow()}
+      )
+    elif not admin.get("password_hash") or not verify_password(ADMIN_PASSWORD, admin["password_hash"]):
+      self.admin_collection.update_one(
+        {"_id": admin["_id"]},
+        {"$set": {"password_hash": hash_password(ADMIN_PASSWORD), "passwordRotatedAt": datetime.utcnow()}, "$unset": {"password": ""}},
+      )
+      logger.warning("admin %s password updated from ADMIN_PASSWORD", ADMIN_USERNAME)
+    # Any other admin still holding a plaintext password: hash it and delete the plaintext.
+    for legacy in self.admin_collection.find({"password": {"$exists": True}}):
+      update: Dict[str, Any] = {"$unset": {"password": ""}}
+      if not legacy.get("password_hash") and legacy.get("password"):
+        update["$set"] = {"password_hash": hash_password(str(legacy["password"]))}
+      self.admin_collection.update_one({"_id": legacy["_id"]}, update)
+      logger.warning("admin %s: plaintext password migrated to hash", legacy.get("username"))
 
   def create_user(self, user_doc: dict) -> None:
     try:
@@ -348,6 +364,30 @@ class MongoService:
 
   def increment_otp_attempts(self, otp_id) -> None:
     self.otp_collection.update_one({"_id": otp_id}, {"$inc": {"attempts": 1}})
+
+  def reserve_otp_attempt(self, otp_id, max_attempts: int) -> bool:
+    """Atomically count a guess *before* checking it, so parallel requests can't exceed the limit."""
+    result = self.otp_collection.update_one(
+      {"_id": otp_id, "consumed": {"$ne": True}, "attempts": {"$lt": max_attempts}},
+      {"$inc": {"attempts": 1}},
+    )
+    return result.modified_count == 1
+
+  def consume_otp_once(self, otp_id) -> bool:
+    """True only for the single request that flips consumed (stops double-use races)."""
+    result = self.otp_collection.update_one(
+      {"_id": otp_id, "consumed": {"$ne": True}}, {"$set": {"consumed": True}}
+    )
+    return result.modified_count == 1
+
+  def update_user_password_and_revoke(self, email: str, password_hash: str) -> bool:
+    """Change the password and invalidate every login token issued before now."""
+    result = self.user_collection.update_one(
+      {"email": email},
+      {"$set": {"password_hash": password_hash, "tokensValidAfter": int(time.time())}},
+    )
+    logger.info("update password+revoke email=%s matched=%s", email, result.matched_count)
+    return result.matched_count > 0
 
   def _serialize_trip(self, trip: dict) -> None:
     trip["_id"] = str(trip["_id"])

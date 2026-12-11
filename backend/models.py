@@ -4,7 +4,7 @@ from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
-from auth_utils import normalize_indian_mobile, sanitize_text
+from auth_utils import normalize_indian_mobile, password_strength_error, sanitize_text
 
 TripStyleSlug = Literal["backpackers", "motorcycle_diaries", "dolce_far_niente", "hikers"]
 TRIP_STYLE_SLUGS = frozenset({"backpackers", "motorcycle_diaries", "dolce_far_niente", "hikers"})
@@ -46,6 +46,9 @@ class UserSignupRequest(BaseModel):
   def validate_password(cls, value: str) -> str:
     if not (re.search(r"[A-Z]", value) and re.search(r"[a-z]", value) and re.search(r"\d", value)):
       raise ValueError("password must include uppercase lowercase number")
+    weak = password_strength_error(value)
+    if weak:
+      raise ValueError(weak)
     return value
 
 
@@ -272,6 +275,9 @@ class ResetPasswordRequest(BaseModel):
   def validate_new_password(cls, value: str) -> str:
     if not (re.search(r"[A-Z]", value) and re.search(r"[a-z]", value) and re.search(r"\d", value)):
       raise ValueError("password must include uppercase lowercase number")
+    weak = password_strength_error(value)
+    if weak:
+      raise ValueError(weak)
     return value
 
 

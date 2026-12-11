@@ -127,6 +127,18 @@ def order_exists_on_account(order_id: str) -> bool:
     return False
 
 
+def fetch_order(order_id: str) -> Optional[Dict[str, Any]]:
+  """Server-side copy of an order (amount, receipt, notes) — never trust the browser's version."""
+  oid = (order_id or "").strip()
+  if not oid:
+    return None
+  try:
+    return _get_client().order.fetch(oid)
+  except Exception as error:
+    logger.warning("Razorpay order.fetch %s failed: %s", oid, error)
+    return None
+
+
 def verify_payment_signature(order_id: str, payment_id: str, signature: str) -> bool:
   """
   Standard Checkout verification: HMAC-SHA256(order_id|payment_id, KEY_SECRET).
